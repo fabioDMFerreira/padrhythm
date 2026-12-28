@@ -5,8 +5,10 @@ import { EXERCISES, PATHS, exercisesForPath } from './patterns';
 import {
   LEVEL_TITLES,
   allPathProgress,
+  buildActivity,
   bumpStreak,
   effectiveStreak,
+  formatDuration,
   localDayString,
   overallProgress,
   pathProgress,
@@ -137,7 +139,7 @@ app.innerHTML = `
       <button type="button" id="reset-progress" class="btn-ghost danger">Reset progress</button>
       <button class="btn-primary" value="close">Done</button>
     </div>
-    <p class="about">PadRhythm v0.3.0 · offline PWA · no account, no subscription. Install it to your home screen for full-screen play.</p>
+    <p class="about">PadRhythm v0.4.0 · offline PWA · no account, no subscription. Install it to your home screen for full-screen play.</p>
   </form>
 </dialog>
 <dialog id="progress-dialog" class="sheet sheet-wide">
@@ -152,6 +154,7 @@ app.innerHTML = `
     <div class="progress-track big"><div class="progress-fill" id="prog-level-fill"></div></div>
     <div class="stat-grid" id="prog-stats"></div>
     <button id="prog-next-btn" class="btn-primary wide" type="button"></button>
+    <div id="prog-activity" class="activity"></div>
     <div id="prog-paths" class="prog-paths"></div>
     <div class="sheet-actions"><span></span><button type="button" id="prog-close" class="btn-primary">Done</button></div>
   </div>
@@ -203,6 +206,7 @@ const progLevelSub = $('#prog-level-sub');
 const progLevelFill = $('#prog-level-fill');
 const progStatsEl = $('#prog-stats');
 const progNextBtn = $('#prog-next-btn') as HTMLButtonElement;
+const progActivityEl = $('#prog-activity');
 const progPathsEl = $('#prog-paths');
 
 // ------------------------------ state ------------------------------
@@ -246,6 +250,7 @@ let playing = false;
 let calibrating = false;
 let micErr = '';
 let micLevel = 0;
+let sessionStartedAt: number | null = null;
 let bpm = initialBpm(ex);
 
 function minBpmFor(e: Exercise): number {
@@ -376,11 +381,32 @@ function touchStreak(): void {
   save();
 }
 
+function logDaily(deltaSeconds: number, cleanDelta: number): void {
+  const day = localDayString();
+  const daily = store.daily ?? {};
+  const cur = daily[day] ?? { seconds: 0, clean: 0 };
+  daily[day] = {
+    seconds: cur.seconds + Math.max(0, Math.round(deltaSeconds)),
+    clean: cur.clean + cleanDelta,
+  };
+  store.daily = daily;
+}
+
+function stopSessionTimer(): void {
+  if (sessionStartedAt === null) return;
+  const seconds = (performance.now() - sessionStartedAt) / 1000;
+  sessionStartedAt = null;
+  if (seconds < 1 || seconds > 7200) return;
+  logDaily(seconds, 0);
+  save();
+}
+
 function recordCleanResult(newBpm: number): void {
   const beforeStars = starsFor(ex, store.progress[ex.id]?.bestBpm);
   const beforeLevel = overallProgress(store).level;
   const prev = store.progress[ex.id] ?? { bestBpm: 0, clean: 0 };
   store.progress[ex.id] = { bestBpm: Math.max(prev.bestBpm, newBpm), clean: prev.clean + 1 };
+  logDaily(0, 1);
   save();
   const afterStars = starsFor(ex, store.progress[ex.id].bestBpm);
   const afterLevel = overallProgress(store).level;
@@ -426,6 +452,16 @@ function renderProgressSheet(): void {
     progNextBtn.dataset.id = rec.id;
     progNextBtn.textContent = rec.id === ex.id ? `Continue: ${rec.title}` : `Up next: ${rec.title} →`;
   }
+
+  const today = localDayString();
+  const activity = buildActivity(store.daily, today);
+  progActivityEl.innerHTML = `
+    <div class="activity-head"><span>Last 14 days</span><span>${activity.weekSeconds > 0 ? `${formatDuration(activity.weekSeconds)} this week` : 'No practice logged yet'}</span></div>
+    <div class="activity-bars" role="img" aria-label="Practice time over the last 14 days">
+      ${activity.days.map((d) => `<div class="day${d.seconds > 0 ? ' has' : ''}${d.isToday ? ' today' : ''}" title="${d.day} — ${formatDuration(d.seconds)}"><i style="height:${d.heightPct}%"></i></div>`).join('')}
+    </div>
+    <div class="activity-labels">${activity.days.map((d) => `<span${d.isToday ? ' class="today"' : ''}>${d.weekday}</span>`).join('')}</div>
+    <div class="activity-foot">${activity.totalSeconds > 0 ? `Total practice time: ${formatDuration(activity.totalSeconds)}` : 'Press ▶ on any exercise — practice time is logged per day.'}</div>`;
 
   progPathsEl.innerHTML = allPathProgress(store)
     .map((pp) => {
@@ -585,6 +621,7 @@ async function startAudio(): Promise<void> {
   const opts = planOptions();
   await engine.play(ex, opts);
   playing = true;
+  sessionStartedAt = performance.now();
   touchStreak();
   void acquireWakeLock();
   playBtn.textContent = '❚❚';
@@ -593,6 +630,7 @@ async function startAudio(): Promise<void> {
 }
 
 function stopAudio(): void {
+  stopSessionTimer();
   engine.stop();
   releaseWakeLock();
   if (calibrating) {
@@ -610,6 +648,7 @@ function stopAudio(): void {
 }
 
 async function restartAudio(): Promise<void> {
+  stopSessionTimer();
   engine.stop();
   playing = false;
   if (mode === 'tap') tapSummaryEl.textContent = '';

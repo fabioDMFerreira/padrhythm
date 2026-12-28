@@ -202,3 +202,73 @@ export function effectiveStreak(stats: StreakStats | undefined, today: string): 
   if (dayDiff(stats.lastDay, today) === 1) return stats.streak;
   return 0;
 }
+
+// ------------------------------ practice history ------------------------------
+
+export interface DailyStatsLike {
+  seconds: number;
+  clean: number;
+}
+
+export interface ActivityDay {
+  day: string;
+  seconds: number;
+  clean: number;
+  weekday: string;
+  isToday: boolean;
+  /** Relative bar height (0–100), minimum stub for days without practice. */
+  heightPct: number;
+}
+
+export interface ActivitySummary {
+  days: ActivityDay[];
+  maxSeconds: number;
+  weekSeconds: number;
+  totalSeconds: number;
+}
+
+const WEEKDAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+function shiftDay(day: string, offsetDays: number): Date {
+  const base = new Date(`${day}T00:00:00`);
+  return new Date(base.getFullYear(), base.getMonth(), base.getDate() + offsetDays);
+}
+
+/** Summarises the last `dayCount` days (oldest → newest, ending on `endDay`). */
+export function buildActivity(
+  daily: Record<string, DailyStatsLike> | undefined,
+  endDay: string,
+  dayCount = 14
+): ActivitySummary {
+  const days: ActivityDay[] = [];
+  for (let i = dayCount - 1; i >= 0; i--) {
+    const date = shiftDay(endDay, -i);
+    const key = localDayString(date);
+    const stats = daily?.[key];
+    days.push({
+      day: key,
+      seconds: stats?.seconds ?? 0,
+      clean: stats?.clean ?? 0,
+      weekday: WEEKDAY_LETTERS[date.getDay()],
+      isToday: key === endDay,
+      heightPct: 3,
+    });
+  }
+  const maxSeconds = Math.max(60, ...days.map((d) => d.seconds));
+  for (const d of days) {
+    d.heightPct = d.seconds > 0 ? Math.max(10, Math.round((d.seconds / maxSeconds) * 100)) : 3;
+  }
+  const weekSeconds = days.slice(-7).reduce((acc, d) => acc + d.seconds, 0);
+  const totalSeconds = Object.values(daily ?? {}).reduce((acc, s) => acc + s.seconds, 0);
+  return { days, maxSeconds, weekSeconds, totalSeconds };
+}
+
+/** Human duration: "42s", "3m", "1h 12m". */
+export function formatDuration(seconds: number): string {
+  const secs = Math.max(0, Math.round(seconds));
+  if (secs < 60) return `${secs}s`;
+  const minutes = Math.floor(secs / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m`;
+}

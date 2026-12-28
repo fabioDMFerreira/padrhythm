@@ -3,8 +3,10 @@ import {
   LEVEL_THRESHOLDS,
   MAX_STARS,
   allPathProgress,
+  buildActivity,
   bumpStreak,
   effectiveStreak,
+  formatDuration,
   overallProgress,
   pathProgress,
   recommendedNext,
@@ -187,5 +189,50 @@ describe('streak', () => {
     expect(effectiveStreak({ streak: 3, lastDay: '2026-12-29' }, '2026-12-29')).toBe(3);
     expect(effectiveStreak({ streak: 3, lastDay: '2026-12-28' }, '2026-12-29')).toBe(3);
     expect(effectiveStreak({ streak: 3, lastDay: '2026-12-27' }, '2026-12-29')).toBe(0);
+  });
+});
+
+describe('practice activity', () => {
+  it('builds the last 14 days ending today with weekday letters and scaled bars', () => {
+    const daily = {
+      '2026-12-28': { seconds: 300, clean: 2 },
+      '2026-12-27': { seconds: 90, clean: 1 },
+      '2026-12-20': { seconds: 600, clean: 3 },
+    };
+    const act = buildActivity(daily, '2026-12-28');
+    expect(act.days).toHaveLength(14);
+    expect(act.days[0].day).toBe('2026-12-15');
+    expect(act.days[13].day).toBe('2026-12-28');
+    expect(act.days[13]).toMatchObject({ isToday: true, weekday: 'M', seconds: 300, clean: 2 });
+    expect(act.days[12]).toMatchObject({ isToday: false, weekday: 'S', seconds: 90 });
+    expect(act.days.filter((d) => d.isToday)).toHaveLength(1);
+    expect(act.weekSeconds).toBe(390); // Dec 22..28
+    expect(act.totalSeconds).toBe(990);
+    expect(act.maxSeconds).toBe(600);
+    expect(act.days[13].heightPct).toBe(50);
+    expect(act.days[12].heightPct).toBe(15);
+    expect(act.days[0].heightPct).toBe(3); // empty day stub
+  });
+
+  it('handles missing history and scales against a 60-second floor', () => {
+    const act = buildActivity(undefined, '2026-12-28');
+    expect(act.maxSeconds).toBe(60);
+    expect(act.weekSeconds).toBe(0);
+    expect(act.totalSeconds).toBe(0);
+    expect(act.days.every((d) => d.seconds === 0 && d.heightPct === 3)).toBe(true);
+
+    const small = buildActivity({ '2026-12-28': { seconds: 20, clean: 1 } }, '2026-12-28');
+    expect(small.maxSeconds).toBe(60);
+    expect(small.days[13].heightPct).toBe(33);
+    expect(small.totalSeconds).toBe(20);
+  });
+
+  it('formats durations for the chart labels', () => {
+    expect(formatDuration(0)).toBe('0s');
+    expect(formatDuration(42)).toBe('42s');
+    expect(formatDuration(60)).toBe('1m');
+    expect(formatDuration(185)).toBe('3m');
+    expect(formatDuration(3600)).toBe('1h 0m');
+    expect(formatDuration(4320)).toBe('1h 12m');
   });
 });

@@ -23,12 +23,19 @@ export interface ExerciseProgress {
   clean: number;
 }
 
+export interface DailyStats {
+  seconds: number;
+  clean: number;
+}
+
 export interface Store {
   settings: Settings;
   progress: Record<string, ExerciseProgress>;
   lastExerciseId?: string;
   version?: number;
   stats?: { streak: number; lastDay: string };
+  /** Practice time and clean reps per local day (YYYY-MM-DD). */
+  daily?: Record<string, DailyStats>;
 }
 
 /** Bump when defaults change in a way that should migrate existing saved stores. */
@@ -68,6 +75,7 @@ export function loadStore(): Store {
       lastExerciseId: parsed.lastExerciseId,
       version: STORE_VERSION,
       stats: parsed.stats,
+      daily: parsed.daily ?? {},
     };
   } catch {
     return fallback;

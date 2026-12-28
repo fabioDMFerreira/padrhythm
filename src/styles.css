@@ -955,6 +955,82 @@ p {
   opacity: 0.55;
 }
 
+.activity {
+  background: #10111c;
+  border: 1px solid #242740;
+  border-radius: 14px;
+  padding: 10px 12px;
+}
+
+.activity-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.activity-head span:first-child {
+  color: var(--soft);
+  font-weight: 700;
+}
+
+.activity-bars {
+  display: grid;
+  grid-template-columns: repeat(14, 1fr);
+  gap: 4px;
+  height: 56px;
+}
+
+.activity-bars .day {
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.activity-bars .day i {
+  display: block;
+  width: 100%;
+  max-width: 14px;
+  border-radius: 4px 4px 2px 2px;
+  background: #252946;
+}
+
+.activity-bars .day.has i {
+  background: linear-gradient(180deg, var(--accent), #d98b3f);
+}
+
+.activity-bars .day.today i {
+  outline: 1px solid rgba(255, 255, 255, 0.4);
+  outline-offset: 1px;
+}
+
+.activity-labels {
+  display: grid;
+  grid-template-columns: repeat(14, 1fr);
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.activity-labels span {
+  text-align: center;
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.activity-labels span.today {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.activity-foot {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 8px;
+}
+
 .prog-paths {
   display: flex;
   flex-direction: column;

@@ -26,6 +26,7 @@ Built as an **installable PWA**: works offline, installs to the Android/iOS home
   - **Up next guide** — a pill under the exercise pills suggests the next exercise to tackle (stays on your current one until it earns a star, then moves to the next unpassed exercise, then suggests star boosts, and celebrates when everything is mastered).
   - **Level-up toasts** — earning a star or a new level shows a brief toast.
   - **Practice streak** — playing on consecutive calendar days increments a 🔥 streak shown in the Progress sheet.
+  - **Practice history** — playback time and clean reps are logged per day in `localStorage`; the Progress sheet shows a **14-day activity chart** (today outlined), practice time this week, and total practice time.
 - **Four practice modes**:
   - **Play along** — loop the exercise with the drum pattern **and** the click playing together (accented downbeat, odd-meter grouping accents). Join in on your pad; uncheck *hear pattern* to play with the click only.
   - **Echo** — listen & repeat gap mode: one loop plays the pattern, the next loop is yours (optionally with a click, optionally with the notation blurred for ears-only training).
@@ -106,10 +107,10 @@ scripts/
 
 ## Verification
 
-- 40 unit tests (`pnpm test`) covering the token parser, curriculum invariants, sticking accents, transport timeline (`buildPlan`/`locateElapsed`), mic/tap plan shapes, calibration median, and the progression system (star tiers, path/global levels, recommendation logic, streak math).
+- 43 unit tests (`pnpm test`) covering the token parser, curriculum invariants, sticking accents, transport timeline (`buildPlan`/`locateElapsed`), mic/tap plan shapes, calibration median, and the progression system (star tiers, path/global levels, recommendation logic, streak math, 14-day activity chart math, duration formatting).
 - Headless Chrome CDP smoke tests: Play/Echo/Tap loops, playhead, tap scoring, service worker, zero console errors.
 - Microphone pipeline verified end-to-end with Chrome's fake capture device fed a generated click WAV: onsets detected → scored/matched → per-loop summary → calibration saved (5/6 hits, −13 ms) → live meter/feedback.
-- Level UI verified at 360 px mobile emulation: header fits without overflow, path Lv badges, star-coded pills, Up-next navigation, Progress sheet (37 rows, stats), live level-up toast (Lv 1→2 on earning a star), streak saved on play.
+- Level UI verified at 360 px mobile emulation: header fits without overflow, path Lv badges, star-coded pills, Up-next navigation, Progress sheet (37 rows, stats, activity chart), live level-up toast (Lv 1→2 on earning a star), streak + daily practice time saved on play.
 - Visual notation checks via headless screenshots (pad, kit, triplets, 32nds, dotted notes, odd meters).
 
 ## Known limitations / ideas next
