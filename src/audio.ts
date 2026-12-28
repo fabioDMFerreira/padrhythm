@@ -1,8 +1,9 @@
 import type { Bar, Exercise, Voice } from './types';
 import { barSteps, flattenBar } from './types';
 
-export type Mode = 'play' | 'echo' | 'tap';
+export type Mode = 'play' | 'echo' | 'tap' | 'mic';
 export type SectionKind = 'countin' | 'play' | 'gap';
+export type MicSensitivity = 'low' | 'normal' | 'high';
 
 export interface PlanOptions {
   mode: Mode;
@@ -167,6 +168,102 @@ export interface TapFeedback {
   deltaMs: number;
 }
 
+export interface HitFeedback {
+  source: 'tap' | 'mic';
+  /** null when the hit did not land near any expected note. */
+  deltaMs: number | null;
+  eventIndex: number;
+}
+
+export interface CalibrationResult {
+  ok: boolean;
+  offsetMs: number;
+  hits: number;
+  total: number;
+}
+
+/** Median of a numeric list (0 for an empty list). Used for calibration offsets. */
+export function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+const ONSET_WORKLET = `
+class PadRhythmOnset extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    const cfg = (options && options.processorOptions) || {};
+    this.floor = 0.0015;
+    this.armed = true;
+    this.lastOnset = -1;
+    this.prevSample = 0;
+    this.minThreshold = cfg.minThreshold || 0.02;
+    this.factor = cfg.factor || 3.5;
+    this.levelBlocks = 0;
+  }
+  process(inputs, outputs) {
+    const out = outputs[0];
+    if (out && out[0]) out[0].fill(0);
+    const input = inputs[0];
+    const ch = input && input[0];
+    if (!ch || ch.length === 0) return true;
+
+    let peak = 0;
+    let sum = 0;
+    let maxD = 0;
+    let maxIdx = 0;
+    const prev0 = this.prevSample;
+    let prev = prev0;
+    for (let i = 0; i < ch.length; i++) {
+      const v = ch[i];
+      const a = v < 0 ? -v : v;
+      if (a > peak) peak = a;
+      sum += v * v;
+      const d = Math.abs(v - prev);
+      if (d > maxD) { maxD = d; maxIdx = i; }
+      prev = v;
+    }
+    this.prevSample = prev;
+    const score = maxD;
+    const threshold = Math.max(this.minThreshold, this.floor * this.factor);
+    const t = currentFrame / sampleRate;
+
+    if (this.armed && score > threshold && t - this.lastOnset > 0.055) {
+      let idx = maxIdx;
+      while (idx > 0) {
+        const before = idx > 0 ? ch[idx - 1] : prev0;
+        const d = Math.abs(ch[idx] - before);
+        if (d < maxD * 0.2) break;
+        idx--;
+      }
+      this.lastOnset = t;
+      this.armed = false;
+      this.port.postMessage({ type: 'onset', t: (currentFrame + idx) / sampleRate, peak: peak });
+    } else if (!this.armed && score < threshold * 0.45) {
+      this.armed = true;
+    }
+    if (score < threshold) {
+      this.floor = Math.min(0.05, this.floor * 0.995 + score * 0.005);
+    }
+    this.levelBlocks++;
+    if (this.levelBlocks >= 3) {
+      this.levelBlocks = 0;
+      this.port.postMessage({ type: 'level', v: Math.min(1, Math.sqrt(sum / ch.length) * 9) });
+    }
+    return true;
+  }
+}
+registerProcessor('padrhythm-onset', PadRhythmOnset);
+`;
+
+const MIC_PRESETS: Record<MicSensitivity, { minThreshold: number; factor: number }> = {
+  low: { minThreshold: 0.04, factor: 5 },
+  normal: { minThreshold: 0.02, factor: 3.5 },
+  high: { minThreshold: 0.008, factor: 2.5 },
+};
+
 interface CycleStamp {
   start: number;
   index: number;
@@ -199,7 +296,23 @@ export class AudioEngine {
   private volumes = { click: 0.6, pattern: 0.8 };
   private lookahead = 0.16;
 
+  // Microphone / onset detection
+  private calibrationOffsetSec = 0;
+  private micSensitivity: MicSensitivity = 'normal';
+  private micStream: MediaStream | null = null;
+  private micSource: MediaStreamAudioSourceNode | null = null;
+  private micNode: AudioWorkletNode | null = null;
+  private micSink: GainNode | null = null;
+  private micWorkletLoaded = false;
+  private micWorkletUrl: string | null = null;
+  private micEnabling: Promise<void> | null = null;
+  private calibrating = false;
+  private calibHits: { beat: number; deltaMs: number }[] = [];
+
   onTapSummary: ((summary: TapSummary) => void) | null = null;
+  onHitFeedback: ((feedback: HitFeedback) => void) | null = null;
+  onMicLevel: ((level: number) => void) | null = null;
+  onCalibration: ((result: CalibrationResult) => void) | null = null;
 
   private ensureContext(): AudioContext {
     if (this.ctx) return this.ctx;
@@ -235,6 +348,198 @@ export class AudioEngine {
     }
   }
 
+  setCalibrationOffsetMs(ms: number): void {
+    this.calibrationOffsetSec = ms / 1000;
+  }
+
+  setMicSensitivity(level: MicSensitivity): void {
+    this.micSensitivity = level;
+    if (this.micNode) {
+      this.micNode.port.postMessage({ type: 'config', ...MIC_PRESETS[level] });
+    }
+  }
+
+  get micActive(): boolean {
+    return this.micStream !== null;
+  }
+
+  get isCalibrating(): boolean {
+    return this.calibrating;
+  }
+
+  /** Opens the microphone and wires an onset detector into the shared audio clock. */
+  async enableMic(): Promise<void> {
+    if (this.micStream) return;
+    if (!this.micEnabling) {
+      this.micEnabling = this.enableMicInternal().finally(() => {
+        this.micEnabling = null;
+      });
+    }
+    return this.micEnabling;
+  }
+
+  private async enableMicInternal(): Promise<void> {
+    if (this.micStream) return;
+    const ctx = this.ensureContext();
+    if (ctx.state === 'suspended') await ctx.resume();
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      throw new Error('Microphone is not available in this browser');
+    }
+    if (!ctx.audioWorklet) {
+      throw new Error('AudioWorklet is not supported in this browser');
+    }
+    if (!this.micWorkletLoaded) {
+      if (!this.micWorkletUrl) {
+        const blob = new Blob([ONSET_WORKLET], { type: 'application/javascript' });
+        this.micWorkletUrl = URL.createObjectURL(blob);
+      }
+      await ctx.audioWorklet.addModule(this.micWorkletUrl);
+      this.micWorkletLoaded = true;
+    }
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          channelCount: 1,
+        },
+      });
+    } catch {
+      throw new Error('Microphone permission was denied or no input device was found');
+    }
+    const source = ctx.createMediaStreamSource(stream);
+    const node = new AudioWorkletNode(ctx, 'padrhythm-onset', {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      channelCount: 1,
+      channelCountMode: 'explicit',
+      processorOptions: MIC_PRESETS[this.micSensitivity],
+    });
+    const sink = ctx.createGain();
+    sink.gain.value = 0;
+    source.connect(node);
+    node.connect(sink);
+    sink.connect(ctx.destination);
+    node.port.onmessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; t?: number; peak?: number; v?: number };
+      if (data.type === 'onset' && typeof data.t === 'number') this.handleOnset(data.t);
+      else if (data.type === 'level' && typeof data.v === 'number') this.onMicLevel?.(data.v);
+    };
+    this.micStream = stream;
+    this.micSource = source;
+    this.micNode = node;
+    this.micSink = sink;
+  }
+
+  disableMic(): void {
+    if (this.micNode) {
+      this.micNode.port.onmessage = null;
+      try {
+        this.micNode.disconnect();
+      } catch {
+        // already disconnected
+      }
+    }
+    if (this.micSource) {
+      try {
+        this.micSource.disconnect();
+      } catch {
+        // already disconnected
+      }
+    }
+    if (this.micSink) {
+      try {
+        this.micSink.disconnect();
+      } catch {
+        // already disconnected
+      }
+    }
+    if (this.micStream) {
+      for (const track of this.micStream.getTracks()) track.stop();
+    }
+    this.micNode = null;
+    this.micSource = null;
+    this.micSink = null;
+    this.micStream = null;
+    if (this.calibrating) this.finishCalibration();
+  }
+
+  /** Runs an 8-click calibration pass at 80 BPM and reports the median hit offset. */
+  async startCalibration(): Promise<void> {
+    const ctx = this.ensureContext();
+    if (ctx.state === 'suspended') await ctx.resume();
+    await this.enableMic();
+    this.stop();
+    const beatSec = 60 / 80;
+    const beats = 8;
+    const startDelay = 0.6;
+    const cues: Cue[] = [];
+    const expected: ExpectedEvent[] = [];
+    for (let i = 0; i < beats; i++) {
+      const t = startDelay + i * beatSec;
+      cues.push({ time: t, kind: 'click', accent: i === 0, bar: 0, step: i });
+      expected.push({ t, bar: 0, step: i, voices: [] });
+    }
+    const total = startDelay + beats * beatSec + 0.5;
+    this.plan = {
+      sections: [{ kind: 'play', start: 0, dur: total }],
+      cues,
+      expected,
+      totalSec: total,
+      barRels: [0],
+      barDurs: [total],
+      barStepsArr: [1],
+    };
+    this.opts = { mode: 'tap', bpm: 80, countIn: false, hearPattern: false, clickInGap: false };
+    this.calibrating = true;
+    this.calibHits = [];
+    this.matched.clear();
+    this.tapResults.clear();
+    this.summaryCycle = null;
+    this.cycleHistory = [];
+    this.pending = [];
+    this.nextCycleIndex = 0;
+    this.nextCycleStart = ctx.currentTime + 0.12;
+    this.timer = window.setInterval(() => this.tick(), 25);
+    this.tick();
+  }
+
+  private finishCalibration(): void {
+    if (!this.calibrating) return;
+    this.calibrating = false;
+    const total = this.plan?.expected.length ?? 0;
+    // Skip the first two clicks as warm-up.
+    const hits = this.calibHits.filter((h) => h.beat >= 2).map((h) => h.deltaMs);
+    let result: CalibrationResult;
+    if (hits.length >= 3) {
+      result = { ok: true, offsetMs: Math.round(median(hits)), hits: hits.length, total: Math.max(0, total - 2) };
+    } else {
+      result = { ok: false, offsetMs: 0, hits: hits.length, total: Math.max(0, total - 2) };
+    }
+    this.stop();
+    this.onCalibration?.(result);
+  }
+
+  private handleOnset(t: number): void {
+    if (this.calibrating) {
+      const fb = this.scoreTime(t, false);
+      if (fb) {
+        this.calibHits.push({ beat: fb.eventIndex, deltaMs: fb.deltaMs });
+        this.onHitFeedback?.({ source: 'mic', deltaMs: fb.deltaMs, eventIndex: fb.eventIndex });
+      }
+      return;
+    }
+    if (!this.plan || !this.opts || this.opts.mode !== 'mic') return;
+    const fb = this.scoreTime(t, true);
+    this.onHitFeedback?.({
+      source: 'mic',
+      deltaMs: fb ? fb.deltaMs : null,
+      eventIndex: fb ? fb.eventIndex : -1,
+    });
+  }
+
   async play(ex: Exercise, opts: PlanOptions): Promise<void> {
     const ctx = this.ensureContext();
     if (ctx.state === 'suspended') await ctx.resume();
@@ -266,6 +571,8 @@ export class AudioEngine {
     this.tapResults.clear();
     this.summaryCycle = null;
     this.nextCycleIndex = 0;
+    this.calibrating = false;
+    this.calibHits = [];
   }
 
   private stopSources(): void {
@@ -291,7 +598,8 @@ export class AudioEngine {
     const now = ctx.currentTime;
     const horizon = now + this.lookahead;
 
-    while (this.nextCycleStart <= horizon) {
+    // Calibration runs a single pass; everything else loops forever.
+    while (this.nextCycleStart <= horizon && (!this.calibrating || this.nextCycleIndex === 0)) {
       const cycleStart = this.nextCycleStart;
       const cycleIdx = this.nextCycleIndex;
       for (const cue of plan.cues) {
@@ -309,6 +617,14 @@ export class AudioEngine {
       const cue = this.pending.shift()!;
       const when = Math.max(cue.absTime, now + 0.004);
       this.fire(cue, when);
+    }
+
+    if (this.calibrating) {
+      const first = this.cycleHistory[0];
+      if (first && now > first.start + plan.totalSec) {
+        this.finishCalibration();
+        return;
+      }
     }
 
     if (this.summaryCycle !== null) {
@@ -468,15 +784,17 @@ export class AudioEngine {
     };
   }
 
-  /** Records a finger tap in tap mode and compares it to the nearest unmatched expected hit. */
-  tap(): TapFeedback | null {
-    const ctx = this.ctx;
+  /**
+   * Compares a hit time (in AudioContext seconds) against the nearest unmatched expected note.
+   * Shared by screen taps and microphone onsets.
+   */
+  private scoreTime(time: number, applyOffset: boolean): TapFeedback | null {
     const plan = this.plan;
-    if (!ctx || !plan || !this.opts || this.opts.mode !== 'tap') return null;
-    const now = ctx.currentTime;
-    const cur = this.currentCycle(now);
+    if (!plan) return null;
+    let cur: CycleStamp | null = null;
+    for (const c of this.cycleHistory) if (c.start <= time) cur = c;
     if (!cur) return null;
-    const elapsed = now - cur.start;
+    const elapsed = time - cur.start;
     if (elapsed < 0 || elapsed > plan.totalSec + 0.1) return null;
     const matchedSet = this.matched.get(cur.index) ?? new Set<number>();
     let best = -1;
@@ -492,11 +810,18 @@ export class AudioEngine {
     if (best < 0) return null;
     matchedSet.add(best);
     this.matched.set(cur.index, matchedSet);
-    const delta = elapsed - plan.expected[best].t;
+    const delta = elapsed - plan.expected[best].t - (applyOffset ? this.calibrationOffsetSec : 0);
     const list = this.tapResults.get(cur.index) ?? [];
     list.push(delta);
     this.tapResults.set(cur.index, list);
     return { eventIndex: best, deltaMs: delta * 1000 };
+  }
+
+  /** Records a finger tap in tap mode and compares it to the nearest unmatched expected hit. */
+  tap(): TapFeedback | null {
+    const ctx = this.ctx;
+    if (!ctx || !this.plan || !this.opts || this.opts.mode !== 'tap') return null;
+    return this.scoreTime(ctx.currentTime, false);
   }
 
   private emitTapSummary(cycleIdx: number): void {

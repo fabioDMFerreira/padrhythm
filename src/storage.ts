@@ -1,3 +1,5 @@
+export type MicSensitivity = 'low' | 'normal' | 'high';
+
 export interface Settings {
   clickVolume: number;
   patternVolume: number;
@@ -5,6 +7,13 @@ export interface Settings {
   clickInGap: boolean;
   hearPattern: boolean;
   hideEchoNotation: boolean;
+  /** Keep the screen on while practising (Screen Wake Lock API). */
+  keepAwake: boolean;
+  micSensitivity: MicSensitivity;
+  /** Calibration offset in ms, subtracted from (onset - expected) when scoring mic hits. */
+  micOffsetMs: number;
+  /** Automatically nudge the tempo after each loop based on microphone accuracy. */
+  autoTempo: boolean;
 }
 
 export interface ExerciseProgress {
@@ -25,6 +34,10 @@ export const DEFAULT_SETTINGS: Settings = {
   clickInGap: false,
   hearPattern: false,
   hideEchoNotation: false,
+  keepAwake: true,
+  micSensitivity: 'normal',
+  micOffsetMs: 0,
+  autoTempo: false,
 };
 
 const KEY = 'padrhythm:v1';

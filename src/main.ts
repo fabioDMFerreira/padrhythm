@@ -50,15 +50,28 @@ app.innerHTML = `
 
   <section class="card practice-card">
     <div class="tabs" id="mode-tabs" role="tablist" aria-label="Practice mode">
-      <button data-mode="play" role="tab">Play along</button>
-      <button data-mode="echo" role="tab">Listen &amp; repeat</button>
-      <button data-mode="tap" role="tab">Tap</button>
+      <button data-mode="play" role="tab" title="Play along with the click">Play along</button>
+      <button data-mode="echo" role="tab" title="Listen &amp; repeat (gap mode)">Echo</button>
+      <button data-mode="tap" role="tab" title="Tap the rhythm on screen">Tap</button>
+      <button data-mode="mic" role="tab" title="Microphone hears your pad hits">Mic pad</button>
     </div>
     <div class="mode-note" id="mode-note"></div>
     <div class="tap-panel" id="tap-panel" hidden>
       <button id="tap-btn" class="tap-btn" aria-label="Tap the rhythm">TAP</button>
       <div class="tap-feedback" id="tap-feedback">Hit TAP on every note</div>
       <div class="tap-summary" id="tap-summary"></div>
+    </div>
+    <div class="tap-panel" id="mic-panel" hidden>
+      <div class="mic-controls">
+        <button id="mic-enable-btn" class="btn-ghost">Enable mic</button>
+        <button id="mic-calibrate-btn" class="btn-ghost" hidden>Calibrate</button>
+        <button id="mic-offset-btn" class="btn-ghost" hidden>Reset offset</button>
+        <span class="mic-dot" id="mic-dot" aria-hidden="true"></span>
+      </div>
+      <div class="mic-meter" id="mic-meter" aria-hidden="true"><i></i></div>
+      <div class="mic-status" id="mic-status">Microphone is off.</div>
+      <div class="tap-feedback" id="mic-feedback">Put your pad near the phone and hit it on every note.</div>
+      <div class="tap-summary" id="mic-summary"></div>
     </div>
     <div class="transport">
       <button id="play-btn" class="play-btn" aria-label="Play">▶</button>
@@ -86,6 +99,17 @@ app.innerHTML = `
     <label class="check-row"><input type="checkbox" id="set-hear"><span>Play the pattern sound while you play along</span></label>
     <label class="check-row"><input type="checkbox" id="set-clickgap"><span>Echo mode: keep the click during your bar</span></label>
     <label class="check-row"><input type="checkbox" id="set-hideecho"><span>Echo mode: hide the notation during your bar (ears only)</span></label>
+    <label class="check-row"><input type="checkbox" id="set-wake"><span>Keep the screen awake while practising</span></label>
+    <label class="slider-row">
+      <span>Mic sensitivity</span>
+      <select id="set-micsens">
+        <option value="low">Low — noisy room</option>
+        <option value="normal">Normal</option>
+        <option value="high">High — quiet hits / far pad</option>
+      </select>
+    </label>
+    <label class="check-row"><input type="checkbox" id="set-autotempo"><span>Mic mode: auto-tempo after each loop (≥85% on time → +4 BPM, &lt;50% → −4 BPM)</span></label>
+    <p class="about" id="set-mic-offset"></p>
     <div class="sheet-actions">
       <button type="button" id="reset-progress" class="btn-ghost danger">Reset progress</button>
       <button class="btn-primary" value="close">Done</button>
@@ -110,6 +134,15 @@ const tapPanel = $('#tap-panel');
 const tapBtn = $('#tap-btn');
 const tapFeedback = $('#tap-feedback');
 const tapSummaryEl = $('#tap-summary');
+const micPanel = $('#mic-panel');
+const micEnableBtn = $('#mic-enable-btn') as HTMLButtonElement;
+const micCalibrateBtn = $('#mic-calibrate-btn') as HTMLButtonElement;
+const micOffsetBtn = $('#mic-offset-btn') as HTMLButtonElement;
+const micStatusEl = $('#mic-status');
+const micFeedbackEl = $('#mic-feedback');
+const micSummaryEl = $('#mic-summary');
+const micMeterFill = document.querySelector<HTMLElement>('#mic-meter i')!;
+const micDot = $('#mic-dot');
 const playBtn = $('#play-btn');
 const bpmValueEl = $('#bpm-value');
 const cleanBtn = $('#clean-btn') as HTMLButtonElement;
@@ -124,14 +157,42 @@ const installBtn = $('#install-btn');
 const store = loadStore();
 const engine = new AudioEngine();
 engine.setVolumes(store.settings.clickVolume, store.settings.patternVolume);
+engine.setMicSensitivity(store.settings.micSensitivity);
+engine.setCalibrationOffsetMs(store.settings.micOffsetMs);
 const view = new NotationView();
+
+// Screen Wake Lock: keeps the phone awake while practising.
+let wakeLock: WakeLockSentinel | null = null;
+
+async function acquireWakeLock(): Promise<void> {
+  if (!store.settings.keepAwake || wakeLock) return;
+  if (!('wakeLock' in navigator)) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => {
+      wakeLock = null;
+    });
+  } catch {
+    // denied or unsupported — practice still works, the screen may just dim
+  }
+}
+
+function releaseWakeLock(): void {
+  if (!wakeLock) return;
+  const lock = wakeLock;
+  wakeLock = null;
+  lock.release().catch(() => {});
+}
 
 const urlParams = new URLSearchParams(location.search);
 const queryEx = EXERCISES.find((e) => e.id === urlParams.get('ex'));
 let ex: Exercise = queryEx ?? EXERCISES.find((e) => e.id === store.lastExerciseId) ?? EXERCISES[0];
 const queryMode = urlParams.get('mode');
-let mode: Mode = queryMode === 'echo' || queryMode === 'tap' ? queryMode : 'play';
+let mode: Mode = queryMode === 'echo' || queryMode === 'tap' || queryMode === 'mic' ? queryMode : 'play';
 let playing = false;
+let calibrating = false;
+let micErr = '';
+let micLevel = 0;
 let bpm = initialBpm(ex);
 
 function minBpmFor(e: Exercise): number {
@@ -174,8 +235,10 @@ function renderModeNote(): void {
     modeNote.innerHTML = `<span>Play it on your pad with the click. Clean loop? Hit <b>✓ +4</b> to climb.</span>${toggle('hearPattern', 'hear pattern')}${toggle('countIn', 'count-in')}`;
   } else if (mode === 'echo') {
     modeNote.innerHTML = `<span>Listen to one loop, then echo it back on your pad.</span>${toggle('clickInGap', 'click in my bar')}${toggle('hideEchoNotation', 'blur notation in my bar')}${toggle('countIn', 'count-in')}`;
-  } else {
+  } else if (mode === 'tap') {
     modeNote.innerHTML = `<span>No pad handy? Tap the rhythm on screen; each tap is scored against the notes.</span>`;
+  } else {
+    modeNote.innerHTML = `<span>Hit the pad on every note — the mic hears each hit and scores it early/late. Headphones recommended so the click doesn't leak in.</span>${toggle('autoTempo', 'auto-tempo')}${toggle('countIn', 'count-in')}`;
   }
 }
 
@@ -215,7 +278,113 @@ function renderModeTabs(): void {
     btn.setAttribute('aria-selected', String(active));
   });
   tapPanel.hidden = mode !== 'tap';
+  micPanel.hidden = mode !== 'mic';
   renderModeNote();
+  renderMicPanel();
+}
+
+// ------------------------------ microphone ------------------------------
+async function enableMic(): Promise<boolean> {
+  if (engine.micActive) {
+    micErr = '';
+    renderMicPanel();
+    return true;
+  }
+  micErr = '';
+  micStatusEl.textContent = 'Requesting microphone…';
+  try {
+    await engine.enableMic();
+    renderMicPanel();
+    return true;
+  } catch (err) {
+    micErr = err instanceof Error ? err.message : 'Microphone unavailable';
+    renderMicPanel();
+    return false;
+  }
+}
+
+function disableMic(): void {
+  if (engine.micActive) engine.disableMic();
+  micLevel = 0;
+  micMeterFill.style.width = '0%';
+  micDot.className = 'mic-dot';
+  renderMicPanel();
+}
+
+function renderMicPanel(): void {
+  const active = engine.micActive;
+  micEnableBtn.textContent = active ? 'Turn mic off' : 'Enable mic';
+  micEnableBtn.disabled = calibrating;
+  micCalibrateBtn.hidden = !active;
+  micCalibrateBtn.disabled = calibrating;
+  micOffsetBtn.hidden = store.settings.micOffsetMs === 0;
+  micOffsetBtn.disabled = calibrating;
+  if (calibrating) {
+    micStatusEl.textContent = 'Calibrating — hit your pad on each click (8 clicks at 80 BPM).';
+  } else if (micErr) {
+    micStatusEl.textContent = `${micErr}. The mic needs HTTPS and microphone permission.`;
+  } else if (active) {
+    const offset = store.settings.micOffsetMs;
+    const off = offset === 0 ? 'not calibrated yet' : `offset ${offset > 0 ? '+' : ''}${offset} ms`;
+    micStatusEl.textContent = `Listening — ${off}. Use headphones so the click doesn't leak into the mic.`;
+  } else {
+    micStatusEl.textContent = 'Microphone is off. Enable it to let the app hear your pad hits.';
+  }
+  micEnableBtn.classList.toggle('active', active);
+}
+
+async function startCalibrationFlow(): Promise<void> {
+  if (playing) stopAudio();
+  calibrating = true;
+  micSummaryEl.textContent = '';
+  micFeedbackEl.textContent = 'Hit your pad on each click…';
+  renderMicPanel();
+  try {
+    await engine.startCalibration();
+    playing = true;
+    playBtn.textContent = '❚❚';
+    playBtn.setAttribute('aria-label', 'Stop');
+    void acquireWakeLock();
+  } catch (err) {
+    calibrating = false;
+    micErr = err instanceof Error ? err.message : 'Microphone unavailable';
+    renderMicPanel();
+    return;
+  }
+  renderMicPanel();
+}
+
+/** Splits a hit delta into the displayed label/kind/direction. */
+function describeHit(deltaMs: number): { label: string; kind: 'perfect' | 'good' | 'off'; direction: string; signed: string } {
+  const abs = Math.abs(deltaMs);
+  const rounded = Math.round(deltaMs);
+  const kind: 'perfect' | 'good' | 'off' = abs <= 45 ? 'perfect' : abs <= 100 ? 'good' : 'off';
+  const label = kind === 'perfect' ? 'Perfect' : kind === 'good' ? 'Good' : 'Off';
+  const direction = deltaMs > 12 ? 'late' : deltaMs < -12 ? 'early' : 'on time';
+  const signed = `${rounded > 0 ? '+' : ''}${rounded} ms`;
+  return { label, kind, direction, signed };
+}
+
+function applyAutoTempo(summary: TapSummary): void {
+  const onTime = summary.perfect + summary.good;
+  const accuracy = summary.total > 0 ? onTime / summary.total : 0;
+  if (summary.hits >= summary.total && accuracy >= 0.85) {
+    if (bpm < ex.maxBpm) {
+      const prev = store.progress[ex.id] ?? { bestBpm: 0, clean: 0 };
+      bpm = Math.min(ex.maxBpm, bpm + 4);
+      store.progress[ex.id] = { bestBpm: Math.max(prev.bestBpm, bpm), clean: prev.clean + 1 };
+      save();
+      updateBpmUi();
+      renderPills();
+      micSummaryEl.textContent += ` · auto-tempo → ${bpm} BPM`;
+      void restartAudio();
+    }
+  } else if (accuracy < 0.5 && bpm > minBpmFor(ex)) {
+    bpm = Math.max(minBpmFor(ex), bpm - 4);
+    updateBpmUi();
+    micSummaryEl.textContent += ` · auto-tempo → ${bpm} BPM`;
+    void restartAudio();
+  }
 }
 
 // ------------------------------ transport ------------------------------
@@ -230,9 +399,14 @@ function planOptions(): PlanOptions {
 }
 
 async function startAudio(): Promise<void> {
+  if (mode === 'mic') {
+    const ok = await enableMic();
+    if (!ok) return;
+  }
   const opts = planOptions();
   await engine.play(ex, opts);
   playing = true;
+  void acquireWakeLock();
   playBtn.textContent = '❚❚';
   playBtn.setAttribute('aria-label', 'Stop');
   notationWrap.classList.remove('hidden-notation');
@@ -240,6 +414,11 @@ async function startAudio(): Promise<void> {
 
 function stopAudio(): void {
   engine.stop();
+  releaseWakeLock();
+  if (calibrating) {
+    calibrating = false;
+    renderMicPanel();
+  }
   playing = false;
   playBtn.textContent = '▶';
   playBtn.setAttribute('aria-label', 'Play');
@@ -254,6 +433,7 @@ async function restartAudio(): Promise<void> {
   engine.stop();
   playing = false;
   if (mode === 'tap') tapSummaryEl.textContent = '';
+  if (mode === 'mic') micSummaryEl.textContent = '';
   await startAudio();
 }
 
@@ -302,10 +482,19 @@ function selectExercise(next: Exercise): void {
 // ------------------------------ frame loop ------------------------------
 function renderFrame(f: FrameState): void {
   if (!f.playing) return;
+  if (calibrating) {
+    statusEl.textContent = 'Calibration — hit your pad on each click';
+    loopPill.textContent = '';
+    view.setPlayhead(null, 0);
+    notationWrap.classList.remove('hidden-notation');
+    progressFill.style.width = `${Math.round(Math.min(1, Math.max(0, f.cycleProgress)) * 100)}%`;
+    return;
+  }
   let text = 'Get ready';
   if (f.section === 'countin') text = 'Count-in — get ready';
-  else if (f.section === 'play') text = mode === 'play' ? 'Play along' : mode === 'echo' ? 'Listen' : 'Tap the pattern';
-  else if (f.section === 'gap') text = 'Your turn — play it back!';
+  else if (f.section === 'play') {
+    text = mode === 'play' ? 'Play along' : mode === 'echo' ? 'Listen' : mode === 'tap' ? 'Tap the pattern' : 'Hit the pad with every note';
+  } else if (f.section === 'gap') text = 'Your turn — play it back!';
   statusEl.textContent = text;
   loopPill.textContent = f.loop > 0 ? `Loop ${f.loop}` : '';
 
@@ -318,6 +507,12 @@ function renderFrame(f: FrameState): void {
 
 function rafLoop(): void {
   if (playing) renderFrame(engine.frame());
+  if (mode === 'mic' && engine.micActive) {
+    // peak-hold with decay so short stick transients stay visible on the meter
+    micLevel *= 0.9;
+    if (micLevel < 0.01) micLevel = 0;
+    micMeterFill.style.width = `${Math.round(Math.min(1, micLevel) * 100)}%`;
+  }
   requestAnimationFrame(rafLoop);
 }
 requestAnimationFrame(rafLoop);
@@ -350,10 +545,25 @@ modeTabs.addEventListener('click', (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-mode]');
   const next = btn?.dataset.mode as Mode | undefined;
   if (!next || next === mode) return;
+  const wasCalibrating = calibrating;
+  if (wasCalibrating) {
+    engine.stop();
+    releaseWakeLock();
+    calibrating = false;
+    playing = false;
+    playBtn.textContent = '▶';
+    playBtn.setAttribute('aria-label', 'Play');
+    statusEl.textContent = 'Ready';
+    progressFill.style.width = '0%';
+  }
+  const leavingMic = mode === 'mic' && next !== 'mic';
   mode = next;
   tapFeedback.textContent = 'Hit TAP on every note';
   tapSummaryEl.textContent = '';
   tapBtn.className = 'tap-btn';
+  micSummaryEl.textContent = '';
+  micDot.className = 'mic-dot';
+  if (leavingMic) disableMic();
   renderModeTabs();
   if (playing) void restartAudio();
 });
@@ -385,36 +595,93 @@ tapBtn.addEventListener('pointerdown', (e) => {
     tapFeedback.textContent = '—';
     return;
   }
-  const abs = Math.abs(feedback.deltaMs);
-  const rounded = Math.round(feedback.deltaMs);
-  const sign = rounded > 0 ? '+' : '';
-  let label: string;
-  let kind: 'perfect' | 'good' | 'off';
-  if (abs <= 45) {
-    label = 'Perfect';
-    kind = 'perfect';
-  } else if (abs <= 100) {
-    label = 'Good';
-    kind = 'good';
-  } else {
-    label = 'Off';
-    kind = 'off';
-  }
-  const direction = feedback.deltaMs > 12 ? 'late' : feedback.deltaMs < -12 ? 'early' : 'on time';
-  tapFeedback.textContent = `${label} · ${direction} ${sign}${rounded} ms`;
+  const { label, kind, direction, signed } = describeHit(feedback.deltaMs);
+  tapFeedback.textContent = `${label} · ${direction} ${signed}`;
   tapBtn.classList.add(kind);
 });
 
+// Mic mode
+micEnableBtn.addEventListener('click', () => {
+  if (engine.micActive) {
+    if (playing) stopAudio();
+    disableMic();
+  } else {
+    void enableMic();
+  }
+});
+
+micCalibrateBtn.addEventListener('click', () => {
+  void startCalibrationFlow();
+});
+
+micOffsetBtn.addEventListener('click', () => {
+  store.settings.micOffsetMs = 0;
+  engine.setCalibrationOffsetMs(0);
+  save();
+  micFeedbackEl.textContent = 'Offset reset to 0 ms. Run Calibrate again to measure it.';
+  renderMicPanel();
+});
+
+engine.onHitFeedback = (feedback) => {
+  if (mode !== 'mic' || calibrating) return;
+  if (feedback.deltaMs === null) return;
+  const { label, kind, direction, signed } = describeHit(feedback.deltaMs);
+  micFeedbackEl.textContent = `${label} · ${direction} ${signed}`;
+  micDot.className = `mic-dot ${kind}`;
+  window.setTimeout(() => {
+    if (micDot.classList.contains(kind)) micDot.className = 'mic-dot';
+  }, 140);
+};
+
+engine.onMicLevel = (level) => {
+  if (mode === 'mic') micLevel = Math.max(micLevel, level);
+};
+
+engine.onCalibration = (result) => {
+  calibrating = false;
+  playing = false;
+  releaseWakeLock();
+  playBtn.textContent = '▶';
+  playBtn.setAttribute('aria-label', 'Play');
+  view.clearPlayhead();
+  statusEl.textContent = 'Ready';
+  loopPill.textContent = '';
+  progressFill.style.width = '0%';
+  if (result.ok) {
+    store.settings.micOffsetMs = result.offsetMs;
+    engine.setCalibrationOffsetMs(result.offsetMs);
+    save();
+    const sign = result.offsetMs > 0 ? '+' : '';
+    micFeedbackEl.textContent = `Calibrated from ${result.hits}/${result.total} hits: offset ${sign}${result.offsetMs} ms saved.`;
+  } else {
+    micFeedbackEl.textContent = `Calibration failed — only ${result.hits}/${result.total} pad hits detected. Move the pad closer to the mic or raise sensitivity in settings.`;
+  }
+  renderMicPanel();
+};
+
 engine.onTapSummary = (summary: TapSummary) => {
-  if (mode !== 'tap') return;
-  if (summary.hits === 0) {
-    tapSummaryEl.textContent = `Loop ${summary.loop}: no taps registered — hit TAP with each note.`;
+  if (mode === 'tap') {
+    if (summary.hits === 0) {
+      tapSummaryEl.textContent = `Loop ${summary.loop}: no taps registered — hit TAP with each note.`;
+      return;
+    }
+    const bias = Math.round(summary.biasMs);
+    const biasWord = Math.abs(bias) <= 12 ? 'centered' : bias > 0 ? 'leaning late' : 'leaning early';
+    const sign = bias > 0 ? '+' : '';
+    tapSummaryEl.textContent = `Loop ${summary.loop}: ${summary.hits}/${summary.total} taps · avg ±${Math.round(summary.avgAbsMs)} ms · bias ${sign}${bias} ms (${biasWord}) · ${summary.perfect} perfect, ${summary.good} good`;
     return;
   }
+  if (mode !== 'mic' || calibrating) return;
+  if (summary.hits === 0) {
+    micSummaryEl.textContent = `Loop ${summary.loop}: no pad hits heard — move the pad closer to the mic or raise mic sensitivity.`;
+    return;
+  }
+  const onTime = summary.perfect + summary.good;
+  const pct = Math.round((onTime / summary.total) * 100);
   const bias = Math.round(summary.biasMs);
-  const biasWord = Math.abs(bias) <= 12 ? 'centered' : bias > 0 ? 'leaning late' : 'leaning early';
   const sign = bias > 0 ? '+' : '';
-  tapSummaryEl.textContent = `Loop ${summary.loop}: ${summary.hits}/${summary.total} taps · avg ±${Math.round(summary.avgAbsMs)} ms · bias ${sign}${bias} ms (${biasWord}) · ${summary.perfect} perfect, ${summary.good} good`;
+  micSummaryEl.textContent = `Loop ${summary.loop}: ${summary.hits}/${summary.total} hits · ${pct}% on time · avg ±${Math.round(summary.avgAbsMs)} ms · bias ${sign}${bias} ms`;
+  if (store.settings.autoTempo) applyAutoTempo(summary);
 };
 
 // Settings
@@ -426,7 +693,17 @@ $('#settings-btn').addEventListener('click', () => {
   ($('#set-hear') as HTMLInputElement).checked = s.hearPattern;
   ($('#set-clickgap') as HTMLInputElement).checked = s.clickInGap;
   ($('#set-hideecho') as HTMLInputElement).checked = s.hideEchoNotation;
+  ($('#set-wake') as HTMLInputElement).checked = s.keepAwake;
+  ($('#set-autotempo') as HTMLInputElement).checked = s.autoTempo;
+  ($('#set-micsens') as HTMLSelectElement).value = s.micSensitivity;
+  $('#set-mic-offset').textContent = `Mic calibration offset: ${s.micOffsetMs > 0 ? '+' : ''}${s.micOffsetMs} ms — run Calibrate in the Mic pad tab to measure it.`;
   settingsDialog.showModal();
+});
+
+$('#set-micsens').addEventListener('change', (e) => {
+  store.settings.micSensitivity = (e.target as HTMLSelectElement).value as Settings['micSensitivity'];
+  engine.setMicSensitivity(store.settings.micSensitivity);
+  save();
 });
 
 $('#set-click').addEventListener('input', (e) => {
@@ -447,6 +724,14 @@ function bindSetting(id: string, key: keyof Settings): void {
     (store.settings[key] as boolean) = checked;
     save();
     renderModeNote();
+    if (key === 'keepAwake') {
+      if (checked) {
+        if (playing) void acquireWakeLock();
+      } else {
+        releaseWakeLock();
+      }
+      return;
+    }
     if (playing && (key === 'countIn' || key === 'hearPattern' || key === 'clickInGap')) void restartAudio();
   });
 }
@@ -454,6 +739,8 @@ bindSetting('set-countin', 'countIn');
 bindSetting('set-hear', 'hearPattern');
 bindSetting('set-clickgap', 'clickInGap');
 bindSetting('set-hideecho', 'hideEchoNotation');
+bindSetting('set-wake', 'keepAwake');
+bindSetting('set-autotempo', 'autoTempo');
 
 $('#reset-progress').addEventListener('click', () => {
   if (!confirm('Reset all best tempos and clean counts?')) return;
@@ -464,7 +751,13 @@ $('#reset-progress').addEventListener('click', () => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && playing) stopAudio();
+  if (document.hidden) {
+    if (playing) stopAudio();
+    if (mode === 'mic') disableMic();
+    return;
+  }
+  // The browser releases wake locks when the page is hidden; re-acquire if still playing.
+  if (playing) void acquireWakeLock();
 });
 
 // PWA install prompt
@@ -496,6 +789,9 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     });
   });
 }
+
+// Debug handle for the console / e2e checks (harmless, no secrets).
+(window as unknown as { __padrhythm?: unknown }).__padrhythm = { engine, store };
 
 // ------------------------------ init ------------------------------
 renderExercise();

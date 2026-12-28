@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPlan, locateElapsed, type PlanOptions } from '../audio';
+import { buildPlan, locateElapsed, median, type PlanOptions } from '../audio';
 import { EXERCISES } from '../patterns';
 import type { Exercise } from '../types';
 
@@ -73,6 +73,22 @@ describe('buildPlan', () => {
     const plan = buildPlan(exerciseById('pulse-quarter'), { ...base, mode: 'tap', hearPattern: true });
     expect(plan.cues.some((c) => c.kind === 'voice')).toBe(false);
     expect(plan.expected).toHaveLength(4);
+  });
+
+  it('mic mode schedules clicks and expected notes but no pattern voices', () => {
+    const plan = buildPlan(exerciseById('pulse-quarter'), { ...base, mode: 'mic', hearPattern: true });
+    expect(plan.cues.filter((c) => c.kind === 'click')).toHaveLength(4);
+    expect(plan.cues.some((c) => c.kind === 'voice')).toBe(false);
+    expect(plan.expected).toHaveLength(4);
+    expect(plan.expected.map((e) => e.t)).toEqual([0, 1, 2, 3]);
+  });
+
+  it('computes the median for calibration offsets', () => {
+    expect(median([])).toBe(0);
+    expect(median([5])).toBe(5);
+    expect(median([10, -20, 30])).toBe(10);
+    expect(median([40, 10, 30, 20])).toBe(25);
+    expect(median([-5, -30, -10, 100])).toBe(-7.5);
   });
 
   it('handles triplet timing', () => {
