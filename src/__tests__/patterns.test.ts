@@ -125,7 +125,7 @@ describe('curriculum', () => {
     ]) {
       expect(EXERCISES.some((e) => e.id === id)).toBe(true);
     }
-    expect(EXERCISES.length).toBeGreaterThanOrEqual(36);
+    expect(EXERCISES.length).toBe(37);
     const roll = exerciseById('stick-32nd-roll');
     expect(roll.bars[0].beats).toBe(2);
     expect(roll.bars[0].stepsPerBeat).toBe(8);

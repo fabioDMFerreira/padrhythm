@@ -28,6 +28,7 @@ export interface Store {
   progress: Record<string, ExerciseProgress>;
   lastExerciseId?: string;
   version?: number;
+  stats?: { streak: number; lastDay: string };
 }
 
 /** Bump when defaults change in a way that should migrate existing saved stores. */
@@ -66,6 +67,7 @@ export function loadStore(): Store {
       progress: parsed.progress ?? {},
       lastExerciseId: parsed.lastExerciseId,
       version: STORE_VERSION,
+      stats: parsed.stats,
     };
   } catch {
     return fallback;

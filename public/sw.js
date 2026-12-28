@@ -1,4 +1,4 @@
-const CACHE = 'padrhythm-v3';
+const CACHE = 'padrhythm-v4';
 const CORE = [
   './',
   './index.html',

@@ -2,6 +2,20 @@ import './styles.css';
 import { AudioEngine, type FrameState, type Mode, type PlanOptions, type TapSummary } from './audio';
 import { NotationView, legendFor } from './notation';
 import { EXERCISES, PATHS, exercisesForPath } from './patterns';
+import {
+  LEVEL_TITLES,
+  allPathProgress,
+  bumpStreak,
+  effectiveStreak,
+  localDayString,
+  overallProgress,
+  pathProgress,
+  recommendedNext,
+  starsFor,
+  starsText,
+  tiersFor,
+  type Stars,
+} from './progression';
 import { loadStore, saveStore, type Settings } from './storage';
 import type { Exercise } from './types';
 
@@ -23,6 +37,7 @@ app.innerHTML = `
     </div>
   </div>
   <div class="top-actions">
+    <button id="progress-btn" class="btn-ghost level-chip" aria-label="Progress, levels and stars" title="Progress and levels"><b id="hdr-level">Lv 1</b><span id="hdr-stars">★ 0</span></button>
     <button id="install-btn" class="btn-ghost" hidden>Install</button>
     <button id="settings-btn" class="btn-ghost icon-only" aria-label="Settings">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2.4"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="2.4"/></svg>
@@ -41,6 +56,7 @@ app.innerHTML = `
       <button class="nav-btn" id="ex-next" aria-label="Next exercise">›</button>
     </div>
     <div class="pills" id="ex-pills" aria-label="Exercises in this path"></div>
+    <button id="next-up" class="next-up" hidden></button>
     <p class="desc" id="ex-desc"></p>
     <div class="notation-wrap" id="notation-wrap">
       <div class="bars" id="notation"></div>
@@ -121,9 +137,26 @@ app.innerHTML = `
       <button type="button" id="reset-progress" class="btn-ghost danger">Reset progress</button>
       <button class="btn-primary" value="close">Done</button>
     </div>
-    <p class="about">PadRhythm v0.2.1 · offline PWA · no account, no subscription. Install it to your home screen for full-screen play.</p>
+    <p class="about">PadRhythm v0.3.0 · offline PWA · no account, no subscription. Install it to your home screen for full-screen play.</p>
   </form>
 </dialog>
+<dialog id="progress-dialog" class="sheet sheet-wide">
+  <div class="sheet-body">
+    <div class="progress-head">
+      <div class="lvl-badge" id="prog-level-badge">Lv 1</div>
+      <div class="progress-head-text">
+        <h3 id="prog-level-title">First Stroke</h3>
+        <div class="prog-sub" id="prog-level-sub"></div>
+      </div>
+    </div>
+    <div class="progress-track big"><div class="progress-fill" id="prog-level-fill"></div></div>
+    <div class="stat-grid" id="prog-stats"></div>
+    <button id="prog-next-btn" class="btn-primary wide" type="button"></button>
+    <div id="prog-paths" class="prog-paths"></div>
+    <div class="sheet-actions"><span></span><button type="button" id="prog-close" class="btn-primary">Done</button></div>
+  </div>
+</dialog>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 `;
 
 // ------------------------------ elements ------------------------------
@@ -159,6 +192,18 @@ const progressFill = $('#progress-fill');
 const hintEl = $('#hint');
 const settingsDialog = $('#settings-dialog') as HTMLDialogElement;
 const installBtn = $('#install-btn');
+const nextUpBtn = $('#next-up') as HTMLButtonElement;
+const toastEl = $('#toast');
+const progressDialog = $('#progress-dialog') as HTMLDialogElement;
+const hdrLevelEl = $('#hdr-level');
+const hdrStarsEl = $('#hdr-stars');
+const progLevelBadge = $('#prog-level-badge');
+const progLevelTitle = $('#prog-level-title');
+const progLevelSub = $('#prog-level-sub');
+const progLevelFill = $('#prog-level-fill');
+const progStatsEl = $('#prog-stats');
+const progNextBtn = $('#prog-next-btn') as HTMLButtonElement;
+const progPathsEl = $('#prog-paths');
 
 // ------------------------------ state ------------------------------
 const store = loadStore();
@@ -218,10 +263,19 @@ function save(): void {
 }
 
 // ------------------------------ rendering ------------------------------
+function updateHeaderLevel(): void {
+  const ov = overallProgress(store);
+  hdrLevelEl.textContent = `Lv ${ov.level}`;
+  hdrStarsEl.textContent = `★ ${ov.stars}`;
+  $('#progress-btn').setAttribute('title', `Level ${ov.level} — ${ov.title} · ${ov.stars}/${ov.maxStars} ★`);
+}
+
 function renderPaths(): void {
-  pathsEl.innerHTML = PATHS.map(
-    (p) => `<button class="path-chip${p === ex.path ? ' active' : ''}" data-path="${p}" role="tab" aria-selected="${p === ex.path}">${p}</button>`
-  ).join('');
+  const byPath = new Map(allPathProgress(store).map((pp) => [pp.path, pp]));
+  pathsEl.innerHTML = PATHS.map((p) => {
+    const pp = byPath.get(p)!;
+    return `<button class="path-chip${p === ex.path ? ' active' : ''}" data-path="${p}" role="tab" aria-selected="${p === ex.path}" title="${p} — Lv ${pp.level}, ${pp.earned}/${pp.total} ★"><span>${p}</span><i class="chip-lv">Lv ${pp.level}</i></button>`;
+  }).join('');
 }
 
 function renderPills(): void {
@@ -229,11 +283,23 @@ function renderPills(): void {
   pillsEl.innerHTML = list
     .map((item, i) => {
       const best = store.progress[item.id]?.bestBpm ?? 0;
-      const done = best >= item.targetBpm;
+      const stars = starsFor(item, store.progress[item.id]?.bestBpm);
       const active = item.id === ex.id;
-      return `<button class="pill${active ? ' active' : ''}${done ? ' done' : ''}" data-id="${item.id}" aria-label="${item.title}" title="${item.title}">${done ? '✓' : i + 1}</button>`;
+      return `<button class="pill stars-${stars}${active ? ' active' : ''}" data-id="${item.id}" aria-label="${item.title}, ${stars} of 3 stars" title="${item.title} — ${starsText(stars)}${best ? ` · best ${best} BPM` : ''}">${i + 1}</button>`;
     })
     .join('');
+}
+
+function renderNextUp(): void {
+  const rec = recommendedNext(store, ex);
+  if (!rec || rec.id === ex.id) {
+    nextUpBtn.hidden = true;
+    return;
+  }
+  const stars = starsFor(rec, store.progress[rec.id]?.bestBpm);
+  nextUpBtn.hidden = false;
+  nextUpBtn.dataset.id = rec.id;
+  nextUpBtn.innerHTML = `Up next · <b>${rec.title}</b> <span class="stars s${stars}">${starsText(stars)}</span> →`;
 }
 
 function renderModeNote(): void {
@@ -250,33 +316,141 @@ function renderModeNote(): void {
   }
 }
 
+function nextStarLabel(e: Exercise, stars: Stars): string {
+  const t = tiersFor(e);
+  if (stars === 0) return `next ★ at ${t.target} BPM`;
+  if (stars === 1) return `next ★★ at ${t.mid} BPM`;
+  if (stars === 2) return `next ★★★ at ${t.max} BPM`;
+  return 'all ★★★ earned';
+}
+
 function updateBpmUi(): void {
   bpmValueEl.textContent = String(bpm);
   const prog = store.progress[ex.id];
   const best = prog?.bestBpm;
+  const stars = starsFor(ex, best);
   const parts: string[] = [];
-  parts.push(`Target ${ex.targetBpm} BPM`);
-  if (best) parts.push(`Best ${best}`);
+  parts.push(`<span class="stars s${stars}">${starsText(stars)}</span>`);
+  parts.push(best ? `Best ${best} BPM` : `Start ${ex.startBpm} BPM`);
+  parts.push(nextStarLabel(ex, stars));
   if (prog?.clean) parts.push(`${prog.clean} clean`);
-  if (best !== undefined && best >= ex.targetBpm) parts.push('Target reached 🎉');
-  else parts.push('Tap ✓ +4 after a clean loop');
-  hintEl.textContent = parts.join(' · ');
+  hintEl.innerHTML = parts.join(' · ');
   cleanBtn.disabled = bpm >= ex.maxBpm;
 }
 
-function renderExercise(): void {
+function updateExerciseSub(): void {
   const list = exercisesForPath(ex.path);
   const index = list.findIndex((e) => e.id === ex.id);
+  const pp = pathProgress(ex.path, store);
+  subEl.textContent = `${ex.path} Lv ${pp.level} · exercise ${index + 1}/${list.length} · ${ex.startBpm}→${ex.targetBpm} BPM`;
+}
+
+function renderExercise(): void {
   titleEl.textContent = ex.title;
-  subEl.textContent = `${ex.path} · ${index + 1}/${list.length} · start ${ex.startBpm} → target ${ex.targetBpm} BPM`;
+  updateExerciseSub();
   descEl.textContent = ex.description;
   legendEl.innerHTML = legendFor(ex.mode);
   renderPaths();
   renderPills();
+  renderNextUp();
   renderModeNote();
   view.mount(notationEl, ex);
   notationWrap.classList.remove('hidden-notation');
   updateBpmUi();
+  updateHeaderLevel();
+}
+
+// ------------------------------ levels & progress UI ------------------------------
+let toastTimer = 0;
+
+function showToast(message: string): void {
+  toastEl.textContent = message;
+  toastEl.classList.add('show');
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 3600);
+}
+
+function touchStreak(): void {
+  const next = bumpStreak(store.stats, localDayString());
+  store.stats = next;
+  save();
+}
+
+function recordCleanResult(newBpm: number): void {
+  const beforeStars = starsFor(ex, store.progress[ex.id]?.bestBpm);
+  const beforeLevel = overallProgress(store).level;
+  const prev = store.progress[ex.id] ?? { bestBpm: 0, clean: 0 };
+  store.progress[ex.id] = { bestBpm: Math.max(prev.bestBpm, newBpm), clean: prev.clean + 1 };
+  save();
+  const afterStars = starsFor(ex, store.progress[ex.id].bestBpm);
+  const afterLevel = overallProgress(store).level;
+  updateBpmUi();
+  updateExerciseSub();
+  renderPills();
+  renderPaths();
+  renderNextUp();
+  updateHeaderLevel();
+  if (afterLevel > beforeLevel) {
+    showToast(`Level up! Lv ${afterLevel} — ${LEVEL_TITLES[afterLevel - 1]} 🎉`);
+  } else if (afterStars > beforeStars) {
+    const suffix = afterStars === 3 ? ' — mastered!' : afterStars === 2 ? ' — two stars!' : ' — star earned!';
+    showToast(`${starsText(afterStars)} · ${ex.title}${suffix}`);
+  }
+}
+
+function renderProgressSheet(): void {
+  const ov = overallProgress(store);
+  progLevelBadge.textContent = `Lv ${ov.level}`;
+  progLevelTitle.textContent = ov.title;
+  progLevelSub.textContent =
+    ov.nextLevelStars === null
+      ? `Top level reached — every star collected (${ov.stars}/${ov.maxStars} ★)`
+      : `${ov.toNext} ★ to Level ${ov.level + 1} — ${ov.nextLevelTitle} · ${ov.stars}/${ov.maxStars} ★ total`;
+  progLevelFill.style.width = `${Math.round(ov.progressInLevel * 100)}%`;
+
+  const streak = effectiveStreak(store.stats, localDayString());
+  const cleanTotal = Object.values(store.progress).reduce((acc, p) => acc + p.clean, 0);
+  progStatsEl.innerHTML = `
+    <div class="stat"><b>${ov.stars}/${ov.maxStars}</b><span>Stars</span></div>
+    <div class="stat"><b>${ov.passed}/${EXERCISES.length}</b><span>Passed</span></div>
+    <div class="stat"><b>${ov.mastered}/${EXERCISES.length}</b><span>Mastered</span></div>
+    <div class="stat" title="${cleanTotal} clean reps recorded"><b>${streak > 0 ? `🔥 ${streak}d` : '—'}</b><span>Streak</span></div>`;
+
+  const rec = recommendedNext(store, ex);
+  if (!rec) {
+    progNextBtn.disabled = true;
+    progNextBtn.removeAttribute('data-id');
+    progNextBtn.textContent = 'All exercises mastered ★★★';
+  } else {
+    progNextBtn.disabled = false;
+    progNextBtn.dataset.id = rec.id;
+    progNextBtn.textContent = rec.id === ex.id ? `Continue: ${rec.title}` : `Up next: ${rec.title} →`;
+  }
+
+  progPathsEl.innerHTML = allPathProgress(store)
+    .map((pp) => {
+      const pct = Math.round((pp.earned / pp.total) * 100);
+      const rows = pp.exercises
+        .map((item, i) => {
+          const current = item.ex.id === ex.id;
+          return `<button type="button" class="prog-ex${current ? ' current' : ''}" data-id="${item.ex.id}">
+            <span class="prog-ex-name">${i + 1}. ${item.ex.title}</span>
+            <span class="stars s${item.stars}">${starsText(item.stars)}</span>
+            <span class="prog-ex-best">${item.bestBpm ? `${item.bestBpm} BPM` : '—'}</span>
+          </button>`;
+        })
+        .join('');
+      return `<section class="prog-path">
+        <div class="prog-path-head">
+          <span class="prog-path-name">${pp.path}</span>
+          <span class="badge">Lv ${pp.level}</span>
+          <span class="prog-path-stars">${pp.earned}/${pp.total} ★ · ${pp.passed}/${pp.count} passed</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+        <div class="prog-ex-list">${rows}</div>
+      </section>`;
+    })
+    .join('');
 }
 
 function renderModeTabs(): void {
@@ -379,12 +553,8 @@ function applyAutoTempo(summary: TapSummary): void {
   const pct = Math.round(accuracy * 100);
   if (summary.hits >= summary.total && accuracy >= 0.85) {
     if (bpm < ex.maxBpm) {
-      const prev = store.progress[ex.id] ?? { bestBpm: 0, clean: 0 };
       bpm = Math.min(ex.maxBpm, bpm + 4);
-      store.progress[ex.id] = { bestBpm: Math.max(prev.bestBpm, bpm), clean: prev.clean + 1 };
-      save();
-      updateBpmUi();
-      renderPills();
+      recordCleanResult(bpm);
       void restartAudio();
       micFeedbackEl.textContent = `Auto-tempo: ${pct}% on time → raised to ${bpm} BPM`;
     }
@@ -415,6 +585,7 @@ async function startAudio(): Promise<void> {
   const opts = planOptions();
   await engine.play(ex, opts);
   playing = true;
+  touchStreak();
   void acquireWakeLock();
   playBtn.textContent = '❚❚';
   playBtn.setAttribute('aria-label', 'Stop');
@@ -466,11 +637,7 @@ function markClean(): void {
   const old = bpm;
   const next = Math.min(ex.maxBpm, bpm + 4);
   bpm = next;
-  const prev = store.progress[ex.id] ?? { bestBpm: 0, clean: 0 };
-  store.progress[ex.id] = { bestBpm: Math.max(prev.bestBpm, bpm), clean: prev.clean + 1 };
-  save();
-  updateBpmUi();
-  renderPills();
+  recordCleanResult(bpm);
   if (playing) void restartAudio();
   if (old < ex.targetBpm && bpm >= ex.targetBpm) {
     statusEl.textContent = `Target ${ex.targetBpm} BPM reached 🎉`;
@@ -548,6 +715,33 @@ $('#ex-prev').addEventListener('click', () => {
 $('#ex-next').addEventListener('click', () => {
   const idx = EXERCISES.indexOf(ex);
   selectExercise(EXERCISES[(idx + 1) % EXERCISES.length]);
+});
+
+nextUpBtn.addEventListener('click', () => {
+  const target = EXERCISES.find((item) => item.id === nextUpBtn.dataset.id);
+  if (target) selectExercise(target);
+});
+
+$('#progress-btn').addEventListener('click', () => {
+  renderProgressSheet();
+  progressDialog.showModal();
+});
+
+$('#prog-close').addEventListener('click', () => {
+  progressDialog.close();
+});
+
+progNextBtn.addEventListener('click', () => {
+  const target = EXERCISES.find((item) => item.id === progNextBtn.dataset.id);
+  if (target) selectExercise(target);
+  progressDialog.close();
+});
+
+progPathsEl.addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.prog-ex');
+  const target = EXERCISES.find((item) => item.id === btn?.dataset.id);
+  if (target) selectExercise(target);
+  progressDialog.close();
 });
 
 modeTabs.addEventListener('click', (e) => {
@@ -803,6 +997,13 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {
       // offline support is best-effort
     });
+  });
+}
+
+// Tap on the backdrop closes either sheet.
+for (const dialog of [progressDialog, settingsDialog]) {
+  dialog.addEventListener('click', (e) => {
+    if (e.target === dialog) dialog.close();
   });
 }
 

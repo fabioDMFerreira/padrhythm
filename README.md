@@ -12,12 +12,20 @@ Built as an **installable PWA**: works offline, installs to the Android/iOS home
   - Practice-pad exercises with sticking letters (`R`/`L`) and accents (`>`)
   - Drum-kit grooves on a real five-line staff (× hi-hat above the top line, snare in the third space, kick in the bottom space with stems down, tom in the second space)
   - Proper stems, beams, flags, dotted notes, triplets, 32nd-note rolls and time signatures
-- **Six curriculum paths** (36 exercises):
-  1. **Pulse** — quarter/half notes, 3/4
-  2. **Subdivision** — eighths, sixteenths, eighth+two sixteenths, dotted eighth+sixteenth, triplets
-  3. **Syncopation** — offbeats, "& a" sixteenths, backbeat hits, pushes, dotted quarter+eighth, 3+3+2, eighth–quarter–eighth
-  4. **Sticking** — accents, single strokes, paradiddles, double strokes, triplet singles, 32nd-note roll
-  5. **Grooves** — rock beat, kick variation, sixteenth hats, half-time, syncopated kick, 3/4, 5/8 (2+3), 7/8 (2+2+3), 6/8 groove, groove + tom fill
+- **Five curriculum paths** (37 exercises) with a **level & star system**:
+  1. **Pulse** (4) — quarter/half notes, 3/4
+  2. **Subdivision** (8) — eighths, sixteenths, eighth+two sixteenths, dotted eighth+sixteenth, triplets
+  3. **Syncopation** (8) — offbeats, "& a" sixteenths, backbeat hits, pushes, dotted quarter+eighth, 3+3+2, eighth–quarter–eighth
+  4. **Sticking** (7) — accents, single strokes, paradiddles, double strokes, triplet singles, 32nd-note roll
+  5. **Grooves** (10) — rock beat, kick variation, sixteenth hats, half-time, syncopated kick, 3/4, 5/8 (2+3), 7/8 (2+2+3), 6/8 groove, groove + tom fill
+- **Levels & evolution guidance**:
+  - **3 stars per exercise** — ★ reach the target BPM, ★★ halfway between target and max (+12 BPM), ★★★ reach max BPM (mastered). Exercise pills are star-coloured, and the hint line shows your stars and the next star threshold.
+  - **Path levels (Lv 1–5)** — each path levels up with the share of stars earned in it; shown on the path chips and in the exercise subtitle.
+  - **Global level (Lv 1–10)** with titles (*First Stroke → Pad Rhythm Master*), a star progress bar, and a header chip (e.g. `Lv 3 ★ 9`) that opens the **Progress sheet**.
+  - **Progress sheet** — global level + stars to next level, stats (stars, passed, mastered, practice streak), the **Up next / Continue** button, and every exercise with its stars and best BPM (tap to jump straight to it).
+  - **Up next guide** — a pill under the exercise pills suggests the next exercise to tackle (stays on your current one until it earns a star, then moves to the next unpassed exercise, then suggests star boosts, and celebrates when everything is mastered).
+  - **Level-up toasts** — earning a star or a new level shows a brief toast.
+  - **Practice streak** — playing on consecutive calendar days increments a 🔥 streak shown in the Progress sheet.
 - **Four practice modes**:
   - **Play along** — loop the exercise with the drum pattern **and** the click playing together (accented downbeat, odd-meter grouping accents). Join in on your pad; uncheck *hear pattern* to play with the click only.
   - **Echo** — listen & repeat gap mode: one loop plays the pattern, the next loop is yours (optionally with a click, optionally with the notation blurred for ears-only training).
@@ -81,11 +89,12 @@ The parser throws if a bar's durations do not add up to `beats`, or if a duratio
 ```
 src/
   types.ts      Note/bar/exercise model + flattenBar
-  patterns.ts   Token parser, bar helpers, 36-exercise curriculum
+  patterns.ts   Token parser, bar helpers, 37-exercise curriculum
   notation.ts   SVG drum-notation renderer (pad line + kit staff), beams/flags/dots, playhead
   audio.ts      Web Audio synth, lookahead cycle scheduler, tap + mic onset scoring, calibration
+  progression.ts Star tiers, path levels (1–5), global levels (1–10), next-up logic, streak math
   storage.ts    localStorage settings + progress
-  main.ts       UI wiring, mic panel, wake lock, auto-tempo
+  main.ts       UI wiring, progress sheet, mic panel, wake lock, auto-tempo, toasts
   styles.css    Dark mobile-first styling
 public/
   manifest.webmanifest, sw.js, icons/
@@ -97,9 +106,10 @@ scripts/
 
 ## Verification
 
-- 28 unit tests (`pnpm test`) covering the token parser, curriculum invariants, sticking accents, transport timeline (`buildPlan`/`locateElapsed`), mic/tap plan shapes, and calibration median.
+- 40 unit tests (`pnpm test`) covering the token parser, curriculum invariants, sticking accents, transport timeline (`buildPlan`/`locateElapsed`), mic/tap plan shapes, calibration median, and the progression system (star tiers, path/global levels, recommendation logic, streak math).
 - Headless Chrome CDP smoke tests: Play/Echo/Tap loops, playhead, tap scoring, service worker, zero console errors.
 - Microphone pipeline verified end-to-end with Chrome's fake capture device fed a generated click WAV: onsets detected → scored/matched → per-loop summary → calibration saved (5/6 hits, −13 ms) → live meter/feedback.
+- Level UI verified at 360 px mobile emulation: header fits without overflow, path Lv badges, star-coded pills, Up-next navigation, Progress sheet (37 rows, stats), live level-up toast (Lv 1→2 on earning a star), streak saved on play.
 - Visual notation checks via headless screenshots (pad, kit, triplets, 32nds, dotted notes, odd meters).
 
 ## Known limitations / ideas next
