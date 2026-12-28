@@ -101,6 +101,13 @@ app.innerHTML = `
     <label class="check-row"><input type="checkbox" id="set-hideecho"><span>Echo mode: hide the notation during your bar (ears only)</span></label>
     <label class="check-row"><input type="checkbox" id="set-wake"><span>Keep the screen awake while practising</span></label>
     <label class="slider-row">
+      <span>Pad / snare sound</span>
+      <select id="set-sound">
+        <option value="pad">Practice pad</option>
+        <option value="snare">Snare drum</option>
+      </select>
+    </label>
+    <label class="slider-row">
       <span>Mic sensitivity</span>
       <select id="set-micsens">
         <option value="low">Low — noisy room</option>
@@ -114,7 +121,7 @@ app.innerHTML = `
       <button type="button" id="reset-progress" class="btn-ghost danger">Reset progress</button>
       <button class="btn-primary" value="close">Done</button>
     </div>
-    <p class="about">PadRhythm v0.1 · offline PWA · no account, no subscription. Install it to your home screen for full-screen play.</p>
+    <p class="about">PadRhythm v0.2 · offline PWA · no account, no subscription. Install it to your home screen for full-screen play.</p>
   </form>
 </dialog>
 `;
@@ -159,6 +166,7 @@ const engine = new AudioEngine();
 engine.setVolumes(store.settings.clickVolume, store.settings.patternVolume);
 engine.setMicSensitivity(store.settings.micSensitivity);
 engine.setCalibrationOffsetMs(store.settings.micOffsetMs);
+engine.setPatternSound(store.settings.patternSound);
 const view = new NotationView();
 
 // Screen Wake Lock: keeps the phone awake while practising.
@@ -696,8 +704,15 @@ $('#settings-btn').addEventListener('click', () => {
   ($('#set-wake') as HTMLInputElement).checked = s.keepAwake;
   ($('#set-autotempo') as HTMLInputElement).checked = s.autoTempo;
   ($('#set-micsens') as HTMLSelectElement).value = s.micSensitivity;
+  ($('#set-sound') as HTMLSelectElement).value = s.patternSound;
   $('#set-mic-offset').textContent = `Mic calibration offset: ${s.micOffsetMs > 0 ? '+' : ''}${s.micOffsetMs} ms — run Calibrate in the Mic pad tab to measure it.`;
   settingsDialog.showModal();
+});
+
+$('#set-sound').addEventListener('change', (e) => {
+  store.settings.patternSound = (e.target as HTMLSelectElement).value as Settings['patternSound'];
+  engine.setPatternSound(store.settings.patternSound);
+  save();
 });
 
 $('#set-micsens').addEventListener('change', (e) => {

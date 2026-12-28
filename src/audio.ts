@@ -296,6 +296,9 @@ export class AudioEngine {
   private volumes = { click: 0.6, pattern: 0.8 };
   private lookahead = 0.16;
 
+  // Synth voices
+  private patternSound: 'pad' | 'snare' = 'pad';
+
   // Microphone / onset detection
   private calibrationOffsetSec = 0;
   private micSensitivity: MicSensitivity = 'normal';
@@ -346,6 +349,10 @@ export class AudioEngine {
       this.clickBus.gain.value = click;
       this.patternBus.gain.value = pattern;
     }
+  }
+
+  setPatternSound(sound: 'pad' | 'snare'): void {
+    this.patternSound = sound;
   }
 
   setCalibrationOffsetMs(ms: number): void {
@@ -673,10 +680,48 @@ export class AudioEngine {
   }
 
   private playVoice(when: number, voice: Voice, accent: boolean): void {
-    if (voice === 'snare') this.playSnare(when, accent);
-    else if (voice === 'hat') this.playHat(when, accent);
+    if (voice === 'snare') {
+      if (this.patternSound === 'pad') this.playPad(when, accent);
+      else this.playSnare(when, accent);
+    } else if (voice === 'hat') this.playHat(when, accent);
     else if (voice === 'kick') this.playKick(when, accent);
     else this.playTom(when, accent);
+  }
+
+  /** Practice-pad voice: tight thud with a short attack click, far less sizzle than a snare. */
+  private playPad(when: number, accent: boolean): void {
+    const ctx = this.ctx!;
+    const noise = this.noiseSource(when, 0.12);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = accent ? 1500 : 1100;
+    bp.Q.value = 0.7;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(accent ? 0.85 : 0.6, when);
+    ng.gain.exponentialRampToValueAtTime(0.001, when + 0.05);
+    noise.connect(bp).connect(ng).connect(this.patternBus);
+
+    const click = this.noiseSource(when, 0.04);
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 4200;
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(accent ? 0.3 : 0.2, when);
+    cg.gain.exponentialRampToValueAtTime(0.001, when + 0.012);
+    click.connect(hp).connect(cg).connect(this.patternBus);
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(215, when);
+    osc.frequency.exponentialRampToValueAtTime(150, when + 0.05);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(accent ? 0.7 : 0.48, when);
+    og.gain.exponentialRampToValueAtTime(0.001, when + 0.07);
+    osc.connect(og).connect(this.patternBus);
+    osc.start(when);
+    osc.stop(when + 0.09);
+    osc.addEventListener('ended', () => this.active.delete(osc));
+    this.active.add(osc);
   }
 
   private playSnare(when: number, accent: boolean): void {

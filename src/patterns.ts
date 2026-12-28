@@ -5,15 +5,29 @@ import type { Bar, Exercise, Note, Sticking, Voice, VoiceLine } from './types';
  *
  * A bar is written as a flat sequence of two-character tokens: <glyph><duration>
  *   glyph:    x = note, X = accented note, r/l = note with sticking, R/L = accented note with sticking, - = rest
- *   duration: w = whole, h = half, q = quarter, e = eighth, s = sixteenth, t = triplet eighth
+ *   duration: w = whole, h = half, H = dotted half, q = quarter, Q = dotted quarter,
+ *             e = eighth, E = dotted eighth, s = sixteenth, S = dotted sixteenth,
+ *             t = triplet eighth, f = thirty-second
  * Whitespace is ignored, so bars can be packed as "xqxqxqxq" or "xe-e xe-e ...".
  *
- * A duration counts in beats: q = 1 beat, e = 0.5, s = 0.25, t = 1/3.
+ * A duration counts in beats: q = 1 beat, e = 0.5, s = 0.25, t = 1/3, f = 0.125.
  * In odd meters (spb = 1, denominator 8) one "beat" is the eighth-note pulse, so "xq" is one eighth note.
  */
 
-const DUR_BEATS: Record<string, number> = { w: 4, h: 2, q: 1, e: 0.5, s: 0.25, t: 1 / 3 };
-const TOKEN = /([xXrRlL-])([whqest])/g;
+const DUR_BEATS: Record<string, number> = {
+  w: 4,
+  h: 2,
+  H: 3,
+  q: 1,
+  Q: 1.5,
+  e: 0.5,
+  E: 0.75,
+  s: 0.25,
+  S: 0.375,
+  t: 1 / 3,
+  f: 0.125,
+};
+const TOKEN = /([xXrRlL-])([whqestfQEHS])/g;
 const EPS = 1e-6;
 
 export interface BarSpec {
@@ -256,6 +270,16 @@ export const EXERCISES: Exercise[] = [
     startBpm: 45,
     targetBpm: 80,
   }),
+  makeEx({
+    id: 'sub-dotted-eighth-sixteenth',
+    path: 'Subdivision',
+    title: 'Dotted eighth + sixteenth',
+    description: 'Long-short inside every beat: "1---a, 2---a…". The dot adds half the note value.',
+    mode: 'pad',
+    bars: PAD_BARS(rep('xExs', 4)),
+    startBpm: 45,
+    targetBpm: 85,
+  }),
 
   // --------------------------- Syncopation ---------------------------
   makeEx({
@@ -305,6 +329,36 @@ export const EXERCISES: Exercise[] = [
     description: 'Quarter on 1, offbeat eighths through beats 2 and 3, quarter on 4.',
     mode: 'pad',
     bars: PAD_BARS(['xq', '-exe', '-exe', 'xq'].join('')),
+    startBpm: 50,
+    targetBpm: 95,
+  }),
+  makeEx({
+    id: 'sync-dotted-quarter-eighth',
+    path: 'Syncopation',
+    title: 'Dotted quarter + eighth',
+    description: 'Dotted quarter on 1, eighth on the "and" of 2 — then the same push across beats 3 and 4.',
+    mode: 'pad',
+    bars: PAD_BARS(['xQ', 'xe', 'xQ', 'xe'].join('')),
+    startBpm: 50,
+    targetBpm: 95,
+  }),
+  makeEx({
+    id: 'sync-3-3-2',
+    path: 'Syncopation',
+    title: '3 + 3 + 2 (dotted quarters)',
+    description: 'Three dotted quarters and a quarter: 3 + 3 + 2 eighths across the bar. Count 1-2-3, 4-5-6, 7-8.',
+    mode: 'pad',
+    bars: PAD_BARS('xQxQxq'),
+    startBpm: 50,
+    targetBpm: 95,
+  }),
+  makeEx({
+    id: 'sync-eighth-quarter-eighth',
+    path: 'Syncopation',
+    title: 'Eighth–quarter–eighth push',
+    description: 'Eighth, quarter, eighth, eighth, quarter, eighth — the 3+3+2 feel written with different note values.',
+    mode: 'pad',
+    bars: PAD_BARS(['xe', 'xq', 'xe', 'xe', 'xq', 'xe'].join('')),
     startBpm: 50,
     targetBpm: 95,
   }),
@@ -369,6 +423,16 @@ export const EXERCISES: Exercise[] = [
     bars: PAD_BARS(['Rtltrt', 'Ltrtlt', 'Rtltrt', 'Ltrtlt'].join(''), { spb: 3 }),
     startBpm: 40,
     targetBpm: 72,
+  }),
+  makeEx({
+    id: 'stick-32nd-roll',
+    path: 'Sticking',
+    title: '32nd-note roll (singles)',
+    description: 'Two beats of continuous thirty-second notes in 2/4. Stay relaxed and let the bounce do the work.',
+    mode: 'pad',
+    bars: PAD_BARS(rep('Rflfrflfrflfrflf', 2), { beats: 2, spb: 8 }),
+    startBpm: 36,
+    targetBpm: 64,
   }),
 
   // ----------------------------- Grooves -----------------------------
@@ -504,6 +568,25 @@ export const EXERCISES: Exercise[] = [
           kick: pulses(7, [0, 4]),
         },
         { beats: 7, spb: 1, denom: 8, accents: [0, 2, 4] }
+      ),
+    ],
+    startBpm: 90,
+    targetBpm: 140,
+  }),
+  makeEx({
+    id: 'groove-6-8',
+    path: 'Grooves',
+    title: '6/8 groove',
+    description: 'Six eighth pulses grouped 3+3. BPM counts the eighth pulse; the click accents land on pulses 1 and 4.',
+    mode: 'kit',
+    bars: [
+      kit(
+        {
+          hat: pulses(6, [0, 1, 2, 3, 4, 5]),
+          snare: pulses(6, [3]),
+          kick: pulses(6, [0, 3]),
+        },
+        { beats: 6, spb: 1, denom: 8, accents: [0, 3] }
       ),
     ],
     startBpm: 90,

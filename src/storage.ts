@@ -14,6 +14,8 @@ export interface Settings {
   micOffsetMs: number;
   /** Automatically nudge the tempo after each loop based on microphone accuracy. */
   autoTempo: boolean;
+  /** Synth voice used for pad/snare notes: a tight practice-pad thud or a brighter snare. */
+  patternSound: 'pad' | 'snare';
 }
 
 export interface ExerciseProgress {
@@ -38,6 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   micSensitivity: 'normal',
   micOffsetMs: 0,
   autoTempo: false,
+  patternSound: 'pad',
 };
 
 const KEY = 'padrhythm:v1';

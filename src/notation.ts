@@ -27,7 +27,8 @@ export interface BarGeom {
 
 function barGeom(bar: Bar): BarGeom {
   let beatW: number;
-  if (bar.stepsPerBeat >= 3) beatW = 72;
+  if (bar.stepsPerBeat >= 8) beatW = 90;
+  else if (bar.stepsPerBeat >= 3) beatW = 72;
   else if (bar.stepsPerBeat === 1) beatW = bar.beats >= 7 ? 44 : 50;
   else beatW = 66;
   const usable = bar.beats * beatW;
@@ -61,6 +62,9 @@ function beamGroupIndex(bar: Bar, step: number): number {
 function beamInfo(durBeats: number): NoteShape {
   const close = (a: number, b: number): boolean => Math.abs(a - b) < 0.02;
   if (close(durBeats, 1 / 3)) return { beamLevel: 1, triplet: true, open: false, whole: false, dotted: false };
+  if (close(durBeats, 0.125) || close(durBeats, 0.1875)) {
+    return { beamLevel: 3, triplet: false, open: false, whole: false, dotted: close(durBeats, 0.1875) };
+  }
   if (close(durBeats, 0.25) || close(durBeats, 0.375)) {
     return { beamLevel: 2, triplet: false, open: false, whole: false, dotted: close(durBeats, 0.375) };
   }
@@ -70,7 +74,7 @@ function beamInfo(durBeats: number): NoteShape {
   return {
     beamLevel: 0,
     triplet: false,
-    open: durBeats >= 1.9,
+    open: durBeats >= 1.9 && durBeats < 3.9,
     whole: durBeats >= 3.9,
     dotted: close(durBeats, 1.5) || close(durBeats, 3),
   };
@@ -139,7 +143,9 @@ function beamStrings(group: BeamItem[], isTripletGroup: boolean): string[] {
       } else if (run.length === 1) {
         const it = run[0];
         const y = it.stemTop + (lv - 1) * 5.5;
-        out.push(line(it.x + 4, y, it.x + 11, y, INK, 2.4));
+        // First note in the group: partial beam stub points forward; otherwise back toward the beam.
+        if (group[0] === it) out.push(line(it.x + 4, y, it.x + 11, y, INK, 2.4));
+        else out.push(line(it.x - 3, y, it.x + 4, y, INK, 2.4));
       }
       run = [];
     };

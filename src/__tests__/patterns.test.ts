@@ -39,6 +39,26 @@ describe('rhythm token parser', () => {
     expect(kick.notes.map((n) => n.step)).toEqual([0, 3]);
   });
 
+  it('parses dotted durations and thirty-seconds', () => {
+    const dotted = pad('xExs'.repeat(4));
+    const notes = dotted.lines[0].notes;
+    expect(notes[0]).toMatchObject({ step: 0, durSteps: 3 });
+    expect(notes[1]).toMatchObject({ step: 3, durSteps: 1 });
+    expect(notes[2]).toMatchObject({ step: 4, durSteps: 3 });
+
+    const sync = pad('xQxQxq');
+    expect(sync.lines[0].notes.map((n) => [n.step, n.durSteps])).toEqual([
+      [0, 6],
+      [6, 6],
+      [12, 4],
+    ]);
+
+    const roll = pad('xf'.repeat(16), { beats: 2, spb: 8 });
+    expect(roll.lines[0].notes).toHaveLength(16);
+    expect(roll.lines[0].notes.every((n) => n.durSteps === 1)).toBe(true);
+    expect(roll.lines[0].notes[15].step).toBe(15);
+  });
+
   it('rejects bars whose durations do not fill the bar', () => {
     expect(() => pad('xq', { beats: 4 })).toThrow();
     expect(() => pad('xqxqxq', { beats: 4 })).toThrow();
@@ -92,6 +112,26 @@ describe('curriculum', () => {
     for (const path of PATHS) {
       expect(exercisesForPath(path).length).toBeGreaterThanOrEqual(3);
     }
+  });
+
+  it('includes the expanded curriculum exercises', () => {
+    for (const id of [
+      'sub-dotted-eighth-sixteenth',
+      'sync-dotted-quarter-eighth',
+      'sync-3-3-2',
+      'sync-eighth-quarter-eighth',
+      'stick-32nd-roll',
+      'groove-6-8',
+    ]) {
+      expect(EXERCISES.some((e) => e.id === id)).toBe(true);
+    }
+    expect(EXERCISES.length).toBeGreaterThanOrEqual(36);
+    const roll = exerciseById('stick-32nd-roll');
+    expect(roll.bars[0].beats).toBe(2);
+    expect(roll.bars[0].stepsPerBeat).toBe(8);
+    expect(roll.bars[0].lines[0].notes).toHaveLength(16);
+    const sixEight = exerciseById('groove-6-8');
+    expect(sixEight.bars[0]).toMatchObject({ beats: 6, stepsPerBeat: 1, beatDenominator: 8, accentBeats: [0, 3] });
   });
 
   it('flattens kit voices into merged hits', () => {
