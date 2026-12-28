@@ -121,7 +121,7 @@ app.innerHTML = `
       <button type="button" id="reset-progress" class="btn-ghost danger">Reset progress</button>
       <button class="btn-primary" value="close">Done</button>
     </div>
-    <p class="about">PadRhythm v0.2 · offline PWA · no account, no subscription. Install it to your home screen for full-screen play.</p>
+    <p class="about">PadRhythm v0.2.1 · offline PWA · no account, no subscription. Install it to your home screen for full-screen play.</p>
   </form>
 </dialog>
 `;
@@ -240,13 +240,13 @@ function renderModeNote(): void {
   const toggle = (key: keyof Settings, label: string): string =>
     `<label class="mini-check"><input type="checkbox" data-setting="${key}" ${store.settings[key] ? 'checked' : ''}><span>${label}</span></label>`;
   if (mode === 'play') {
-    modeNote.innerHTML = `<span>Play it on your pad with the click. Clean loop? Hit <b>✓ +4</b> to climb.</span>${toggle('hearPattern', 'hear pattern')}${toggle('countIn', 'count-in')}`;
+    modeNote.innerHTML = `<span>Drum pattern and click play together — join in on your pad. Clean loop? Hit <b>✓ +4</b> to climb.</span>${toggle('hearPattern', 'hear pattern')}${toggle('countIn', 'count-in')}`;
   } else if (mode === 'echo') {
     modeNote.innerHTML = `<span>Listen to one loop, then echo it back on your pad.</span>${toggle('clickInGap', 'click in my bar')}${toggle('hideEchoNotation', 'blur notation in my bar')}${toggle('countIn', 'count-in')}`;
   } else if (mode === 'tap') {
     modeNote.innerHTML = `<span>No pad handy? Tap the rhythm on screen; each tap is scored against the notes.</span>`;
   } else {
-    modeNote.innerHTML = `<span>Hit the pad on every note — the mic hears each hit and scores it early/late. Headphones recommended so the click doesn't leak in.</span>${toggle('autoTempo', 'auto-tempo')}${toggle('countIn', 'count-in')}`;
+    modeNote.innerHTML = `<span>Hit the pad on every note — the mic hears each hit and scores it early/late. Click only here (no pattern sound); use headphones so the click doesn't leak in.</span>${toggle('autoTempo', 'auto-tempo')}${toggle('countIn', 'count-in')}`;
   }
 }
 

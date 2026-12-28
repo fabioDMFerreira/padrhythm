@@ -19,7 +19,7 @@ Built as an **installable PWA**: works offline, installs to the Android/iOS home
   4. **Sticking** — accents, single strokes, paradiddles, double strokes, triplet singles, 32nd-note roll
   5. **Grooves** — rock beat, kick variation, sixteenth hats, half-time, syncopated kick, 3/4, 5/8 (2+3), 7/8 (2+2+3), 6/8 groove, groove + tom fill
 - **Four practice modes**:
-  - **Play along** — loop the exercise with a click (accented downbeat, odd-meter grouping accents). Read the notation and play it on your pad.
+  - **Play along** — loop the exercise with the drum pattern **and** the click playing together (accented downbeat, odd-meter grouping accents). Join in on your pad; uncheck *hear pattern* to play with the click only.
   - **Echo** — listen & repeat gap mode: one loop plays the pattern, the next loop is yours (optionally with a click, optionally with the notation blurred for ears-only training).
   - **Tap** — tap the rhythm on screen; each tap is scored early/late in milliseconds against the written notes.
   - **Mic pad** — the microphone listens to your real pad hits via an AudioWorklet onset detector and scores every hit early/late against the notation, with live level meter, hit flash, per-loop hit count / % on time / average error / bias, and an optional **auto-tempo** ladder (≥85% on time → +4 BPM, <50% → −4 BPM).

@@ -27,14 +27,18 @@ export interface Store {
   settings: Settings;
   progress: Record<string, ExerciseProgress>;
   lastExerciseId?: string;
+  version?: number;
 }
+
+/** Bump when defaults change in a way that should migrate existing saved stores. */
+export const STORE_VERSION = 2;
 
 export const DEFAULT_SETTINGS: Settings = {
   clickVolume: 0.6,
   patternVolume: 0.8,
   countIn: true,
   clickInGap: false,
-  hearPattern: false,
+  hearPattern: true,
   hideEchoNotation: false,
   keepAwake: true,
   micSensitivity: 'normal',
@@ -51,10 +55,17 @@ export function loadStore(): Store {
     const raw = localStorage.getItem(KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<Store>;
+    const settings: Settings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
+    // v2: the drum pattern now plays together with the click by default.
+    // Older saves stored hearPattern=false from the click-only default; flip it once
+    // so existing devices hear the pattern too (users can still uncheck it).
+    const version = parsed.version ?? 1;
+    if (version < 2) settings.hearPattern = true;
     return {
-      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+      settings,
       progress: parsed.progress ?? {},
       lastExerciseId: parsed.lastExerciseId,
+      version: STORE_VERSION,
     };
   } catch {
     return fallback;
@@ -63,6 +74,7 @@ export function loadStore(): Store {
 
 export function saveStore(store: Store): void {
   try {
+    store.version = STORE_VERSION;
     localStorage.setItem(KEY, JSON.stringify(store));
   } catch {
     // storage unavailable (private mode) — progress simply is not persisted
