@@ -376,6 +376,7 @@ function describeHit(deltaMs: number): { label: string; kind: 'perfect' | 'good'
 function applyAutoTempo(summary: TapSummary): void {
   const onTime = summary.perfect + summary.good;
   const accuracy = summary.total > 0 ? onTime / summary.total : 0;
+  const pct = Math.round(accuracy * 100);
   if (summary.hits >= summary.total && accuracy >= 0.85) {
     if (bpm < ex.maxBpm) {
       const prev = store.progress[ex.id] ?? { bestBpm: 0, clean: 0 };
@@ -384,14 +385,14 @@ function applyAutoTempo(summary: TapSummary): void {
       save();
       updateBpmUi();
       renderPills();
-      micSummaryEl.textContent += ` · auto-tempo → ${bpm} BPM`;
       void restartAudio();
+      micFeedbackEl.textContent = `Auto-tempo: ${pct}% on time → raised to ${bpm} BPM`;
     }
   } else if (accuracy < 0.5 && bpm > minBpmFor(ex)) {
     bpm = Math.max(minBpmFor(ex), bpm - 4);
     updateBpmUi();
-    micSummaryEl.textContent += ` · auto-tempo → ${bpm} BPM`;
     void restartAudio();
+    micFeedbackEl.textContent = `Auto-tempo: ${pct}% on time → dropped to ${bpm} BPM`;
   }
 }
 

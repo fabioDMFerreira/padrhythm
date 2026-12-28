@@ -1,10 +1,11 @@
-const CACHE = 'padrhythm-v1';
+const CACHE = 'padrhythm-v2';
 const CORE = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
 ];
 
 self.addEventListener('install', (event) => {
