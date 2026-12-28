@@ -92,55 +92,55 @@ function blend(buf, i, color, a) {
 
 function drawIcon(size, { maskable = false } = {}) {
   const buf = Buffer.alloc(size * size * 4);
+  const S = size;
   // For maskable icons the glyph is scaled down into the 80% safe zone.
   const s = maskable ? 0.78 : 1;
-  const cx = 0.5;
-  const cy = maskable ? 0.5 : 0.5;
-  const toLocal = (nx, ny) => [cx + (nx - 0.5) * s, cy + (ny - 0.5) * s];
+  const toLocal = (nx, ny) => [S * (0.5 + (nx - 0.5) * s), S * (0.5 + (ny - 0.5) * s)];
   const [padX, padY] = toLocal(0.5, 0.59);
-  const padR = 0.285 * s;
-  const innerR = 0.175 * s;
-  const centerR = 0.05 * s;
+  const padR = 0.285 * s * S;
+  const innerR = 0.175 * s * S;
+  const centerR = 0.05 * s * S;
   const [ax1, ay1] = toLocal(0.2, 0.2);
   const [ax2, ay2] = toLocal(0.47, 0.44);
   const [bx1, by1] = toLocal(0.8, 0.2);
   const [bx2, by2] = toLocal(0.53, 0.44);
-  const stickW = 0.085 * s;
+  const stickW = 0.085 * s * S;
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const nx = (x + 0.5) / size;
       const ny = (y + 0.5) / size;
       const i = (y * size + x) * 4;
-      const sx = x + 0.5, sy = y + 0.5;
+      const sx = x + 0.5;
+      const sy = y + 0.5;
 
       // Background gradient
-      const grad = clamp((nx * 0.35 + ny * 0.65), 0, 1);
+      const grad = clamp(nx * 0.35 + ny * 0.65, 0, 1);
       const bg = [0, 1, 2].map((k) => Math.round(BG[k] + (BG2[k] - BG[k]) * grad * 0.8));
       if (maskable) {
         blend(buf, i, bg, 1);
       } else {
         // Rounded-square app icon
-        const rr = maskRoundRect(nx, ny, 0.02, 0.02, 0.98, 0.98, 0.22);
+        const rr = maskRoundRect(sx, sy, 0.02 * S, 0.02 * S, 0.98 * S, 0.98 * S, 0.22 * S);
         blend(buf, i, bg, rr);
       }
 
-      // Pad: amber outer ring
-      const ring = maskCircle(nx, ny, padX, padY, padR);
+      // Pad: amber outer ring with dark inner disc and amber hub
+      const ring = maskCircle(sx, sy, padX, padY, padR);
       blend(buf, i, AMBER, ring);
-      const hole = maskCircle(nx, ny, padX, padY, innerR);
+      const hole = maskCircle(sx, sy, padX, padY, innerR);
       blend(buf, i, BG, hole);
-      const center = maskCircle(nx, ny, padX, padY, centerR);
+      const center = maskCircle(sx, sy, padX, padY, centerR);
       blend(buf, i, AMBER, center);
 
-      // Sticks
-      blend(buf, i, LIGHT, maskSegment(nx, ny, ax1, ay1, ax2, ay2, stickW));
-      blend(buf, i, LIGHT, maskSegment(nx, ny, bx1, by1, bx2, by2, stickW));
-
-      // Outer soft accent ring around the pad
-      const haloD = Math.abs(Math.hypot(nx - padX, ny - padY) - (padR + 0.045 * s));
-      const halo = 1 - smooth(0.006 * s, 0.016 * s, haloD);
+      // Soft halo just outside the pad
+      const haloD = Math.abs(Math.hypot(sx - padX, sy - padY) - (padR + 0.045 * s * S));
+      const halo = 1 - smooth(0.006 * s * S, 0.016 * s * S, haloD);
       if (ring < 0.05 && halo > 0.02) blend(buf, i, AMBER, halo * 0.55);
+
+      // Sticks
+      blend(buf, i, LIGHT, maskSegment(sx, sy, ax1, ay1, ax2, ay2, stickW));
+      blend(buf, i, LIGHT, maskSegment(sx, sy, bx1, by1, bx2, by2, stickW));
     }
   }
   return encodePng(size, size, buf);
